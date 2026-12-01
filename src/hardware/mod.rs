@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, RefreshKind, System};
 
 pub struct CpuCoreInfo {
@@ -46,27 +48,55 @@ pub struct HardwareInfo {
 pub struct HardwareCollector {
     sys: System,
     disks: Disks,
+    last_cpu_refresh: Instant,
 }
 
 impl HardwareCollector {
-    pub fn new() -> Self {
+    pub fn new_deferred() -> Self {
         let mut sys = System::new_with_specifics(
             RefreshKind::nothing()
                 .with_cpu(CpuRefreshKind::everything())
                 .with_memory(MemoryRefreshKind::everything()),
         );
-        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         sys.refresh_cpu_all();
         let disks = Disks::new_with_refreshed_list();
 
-        Self { sys, disks }
+        Self {
+            sys,
+            disks,
+            last_cpu_refresh: Instant::now(),
+        }
     }
 
-    pub fn collect(&mut self) -> HardwareInfo {
+    #[allow(dead_code)]
+    pub fn new() -> Self {
+        let mut collector = Self::new_deferred();
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        collector.reset_cpu_baseline();
+        collector
+    }
+
+    pub fn reset_cpu_baseline(&mut self) {
         self.sys.refresh_cpu_all();
+        self.last_cpu_refresh = Instant::now();
+    }
+
+    pub fn refresh_memory_and_disks(&mut self) {
         self.sys.refresh_memory();
         self.disks.refresh(true);
+    }
 
+    pub fn refresh_cpu_if_ready(&mut self) -> bool {
+        if self.last_cpu_refresh.elapsed() >= sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
+            self.sys.refresh_cpu_all();
+            self.last_cpu_refresh = Instant::now();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn snapshot(&self) -> HardwareInfo {
         HardwareInfo {
             cpu: extract_cpu(&self.sys),
             ram: extract_ram(&self.sys),
@@ -74,12 +104,18 @@ impl HardwareCollector {
             disks: extract_disks(&self.disks),
         }
     }
+
+    pub fn collect(&mut self) -> (HardwareInfo, bool) {
+        self.refresh_memory_and_disks();
+        let cpu_updated = self.refresh_cpu_if_ready();
+        (self.snapshot(), cpu_updated)
+    }
 }
 
 #[allow(dead_code)]
 pub fn collect_info() -> HardwareInfo {
-    let mut collector = HardwareCollector::new();
-    collector.collect()
+    let collector = HardwareCollector::new();
+    collector.snapshot()
 }
 
 fn extract_cpu(sys: &System) -> CpuInfo {
@@ -159,7 +195,7 @@ fn extract_disks(disks: &Disks) -> Vec<DiskInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::collect_info;
+    use super::{collect_info, HardwareCollector};
 
     #[test]
     fn collects_hardware_swap_and_disks() {
@@ -176,5 +212,32 @@ mod tests {
         for disk in &info.disks {
             assert_eq!(disk.used, disk.total.saturating_sub(disk.available));
         }
+    }
+
+    #[test]
+    fn skips_cpu_refresh_before_minimum_interval() {
+        let mut collector = HardwareCollector::new_deferred();
+        let (_, cpu_updated) = collector.collect();
+        assert!(!cpu_updated);
+    }
+
+    #[test]
+    fn allows_cpu_refresh_after_minimum_interval() {
+        let mut collector = HardwareCollector::new_deferred();
+        std::thread::sleep(
+            sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(30),
+        );
+        let (_, cpu_updated) = collector.collect();
+        assert!(cpu_updated);
+    }
+
+    #[test]
+    fn separates_memory_and_disks_refresh_from_cpu() {
+        let mut collector = HardwareCollector::new_deferred();
+        collector.refresh_memory_and_disks();
+        let snap = collector.snapshot();
+        assert!(snap.ram.total > 0);
+        // CPU refresh timer was not reset or forced before minimum interval
+        assert!(!collector.refresh_cpu_if_ready());
     }
 }

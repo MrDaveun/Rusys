@@ -1,4 +1,5 @@
 mod hardware;
+mod history;
 mod network;
 mod process;
 mod system;
@@ -22,24 +23,52 @@ fn main() -> std::io::Result<()> {
             if event::poll(timeout)? {
                 if let Event::Key(key) = event::read()? {
                     if key.kind == KeyEventKind::Press {
-                        match key.code {
-                            KeyCode::Char('q') | KeyCode::Esc => break,
-                            KeyCode::Char('r') => {
-                                app.refresh();
-                                last_tick = Instant::now();
+                        if app.is_filtering_processes {
+                            match key.code {
+                                KeyCode::Enter => app.finish_process_filter(),
+                                KeyCode::Esc => app.cancel_or_clear_process_filter(),
+                                KeyCode::Backspace => app.pop_filter_char(),
+                                KeyCode::Down => app.select_next(),
+                                KeyCode::Up => app.select_prev(),
+                                KeyCode::Char(c) => app.push_filter_char(c),
+                                _ => {}
                             }
-                            KeyCode::Char('s') => app.cycle_process_sort(),
-                            KeyCode::Tab => app.toggle_panel(),
-                            KeyCode::Down | KeyCode::Char('j') => app.select_next(),
-                            KeyCode::Up | KeyCode::Char('k') => app.select_prev(),
-                            _ => {}
+                        } else {
+                            match key.code {
+                                KeyCode::Char('q') => break,
+                                KeyCode::Esc => {
+                                    if app.expanded_panel.is_some() {
+                                        app.close_expanded();
+                                    } else if !app.process_query.is_empty() {
+                                        app.cancel_or_clear_process_filter();
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                KeyCode::Enter => app.toggle_expanded(),
+                                KeyCode::Char(' ') => {
+                                    app.toggle_pause();
+                                    last_tick = Instant::now();
+                                }
+                                KeyCode::Char('/') => app.start_process_filter(),
+                                KeyCode::Char('r') => {
+                                    if app.refresh_manual() {
+                                        last_tick = Instant::now();
+                                    }
+                                }
+                                KeyCode::Char('s') => app.cycle_process_sort(),
+                                KeyCode::Tab => app.toggle_panel(),
+                                KeyCode::Down | KeyCode::Char('j') => app.select_next(),
+                                KeyCode::Up | KeyCode::Char('k') => app.select_prev(),
+                                _ => {}
+                            }
                         }
                     }
                 }
             }
 
             if last_tick.elapsed() >= refresh_interval {
-                app.refresh();
+                app.refresh_tick();
                 last_tick = Instant::now();
             }
         }

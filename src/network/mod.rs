@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::Instant;
 
@@ -32,29 +33,70 @@ pub struct NetworkInfo {
 
 pub struct NetworkCollector {
     networks: Networks,
+    previous_totals: HashMap<String, (u64, u64)>,
     last_refresh: Instant,
 }
 
 impl NetworkCollector {
     pub fn new() -> Self {
+        let networks = Networks::new_with_refreshed_list();
+        let previous_totals = networks
+            .iter()
+            .map(|(name, data)| {
+                (
+                    name.to_string(),
+                    (data.total_received(), data.total_transmitted()),
+                )
+            })
+            .collect();
+
         Self {
-            networks: Networks::new_with_refreshed_list(),
+            networks,
+            previous_totals,
             last_refresh: Instant::now(),
         }
     }
 
-    pub fn collect(&mut self) -> NetworkInfo {
+    pub fn reset_baseline(&mut self) {
+        self.networks.refresh(true);
+        self.previous_totals = self
+            .networks
+            .iter()
+            .map(|(name, data)| {
+                (
+                    name.to_string(),
+                    (data.total_received(), data.total_transmitted()),
+                )
+            })
+            .collect();
+        self.last_refresh = Instant::now();
+    }
+
+    pub fn collect_with_status(&mut self) -> (NetworkInfo, bool) {
         self.networks.refresh(true);
 
-        let elapsed = self.last_refresh.elapsed().as_secs_f64();
-        self.last_refresh = Instant::now();
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.last_refresh).as_secs_f64();
+        self.last_refresh = now;
+
+        let mut next_totals = HashMap::with_capacity(self.networks.len());
 
         let interfaces = self
             .networks
             .iter()
             .map(|(name, data)| {
-                let received = data.received();
-                let transmitted = data.transmitted();
+                let total_received = data.total_received();
+                let total_transmitted = data.total_transmitted();
+
+                let (received, transmitted) = match self.previous_totals.get(name.as_str()) {
+                    Some(&(prev_rx, prev_tx)) => (
+                        total_received.saturating_sub(prev_rx),
+                        total_transmitted.saturating_sub(prev_tx),
+                    ),
+                    None => (0, 0),
+                };
+
+                next_totals.insert(name.to_string(), (total_received, total_transmitted));
 
                 let ip_addresses = data
                     .ip_networks()
@@ -75,20 +117,11 @@ impl NetworkCollector {
                     received,
                     transmitted,
 
-                    total_received: data.total_received(),
-                    total_transmitted: data.total_transmitted(),
+                    total_received,
+                    total_transmitted,
 
-                    download_speed: if elapsed > 0.0 {
-                        received as f64 / elapsed
-                    } else {
-                        0.0
-                    },
-
-                    upload_speed: if elapsed > 0.0 {
-                        transmitted as f64 / elapsed
-                    } else {
-                        0.0
-                    },
+                    download_speed: compute_rate(received, elapsed),
+                    upload_speed: compute_rate(transmitted, elapsed),
 
                     packets_received: data.total_packets_received(),
                     packets_transmitted: data.total_packets_transmitted(),
@@ -99,13 +132,28 @@ impl NetworkCollector {
             })
             .collect();
 
-        NetworkInfo { interfaces }
+        self.previous_totals = next_totals;
+
+        (NetworkInfo { interfaces }, elapsed > 0.0)
+    }
+
+    #[allow(dead_code)]
+    pub fn collect(&mut self) -> NetworkInfo {
+        self.collect_with_status().0
+    }
+}
+
+fn compute_rate(delta_bytes: u64, elapsed_secs: f64) -> f64 {
+    if elapsed_secs > 0.0 && elapsed_secs.is_finite() {
+        delta_bytes as f64 / elapsed_secs
+    } else {
+        0.0
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::NetworkCollector;
+    use super::{compute_rate, NetworkCollector};
 
     #[test]
     fn collects_network_interfaces() {
@@ -115,6 +163,33 @@ mod tests {
             assert!(!iface.name.is_empty());
             assert!(iface.download_speed >= 0.0);
             assert!(iface.upload_speed >= 0.0);
+        }
+    }
+
+    #[test]
+    fn computes_rate_from_cumulative_counter_delta() {
+        let prev_total = 10_000_u64;
+        let curr_total = 15_000_u64;
+        let delta = curr_total.saturating_sub(prev_total);
+        assert_eq!(compute_rate(delta, 2.0), 2_500.0);
+
+        // Counter reset / wrap protection yields 0 instead of underflowing
+        let reset_delta = 100_u64.saturating_sub(10_000_u64);
+        assert_eq!(compute_rate(reset_delta, 1.0), 0.0);
+        assert_eq!(compute_rate(5_000, 0.0), 0.0);
+    }
+
+    #[test]
+    fn resets_baseline_cleanly() {
+        let mut collector = NetworkCollector::new();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        collector.reset_baseline();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let (info, valid) = collector.collect_with_status();
+        assert!(valid);
+        for iface in &info.interfaces {
+            assert!(iface.download_speed.is_finite() && iface.download_speed >= 0.0);
+            assert!(iface.upload_speed.is_finite() && iface.upload_speed >= 0.0);
         }
     }
 }

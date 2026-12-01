@@ -1,53 +1,92 @@
+use std::time::{Duration, Instant};
+
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
+    symbols,
     text::{Line, Span},
-    widgets::{Block, Cell, Gauge, Paragraph, Row, Table, TableState},
+    widgets::{
+        Axis, Bar, BarChart, Block, Cell, Chart, Dataset, Gauge, GraphType, LegendPosition,
+        Paragraph, RenderDirection, Row, Sparkline, Table, TableState,
+    },
     Frame,
 };
 
 use crate::{
     hardware::{HardwareCollector, HardwareInfo},
+    history::{MetricsHistory, MAX_HISTORY_SAMPLES},
     network::{NetworkCollector, NetworkInfo},
-    process::{self, ProcessCollector, ProcessListInfo, ProcessSort},
+    process::{self, filter_process, ProcessCollector, ProcessInfo, ProcessListInfo, ProcessSort},
     system::{self, SystemInfo},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActivePanel {
     Processes,
     CpuCores,
     Disks,
     Network,
+    Hardware,
+}
+
+impl ActivePanel {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Processes => "Processes",
+            Self::CpuCores => "CPU Cores",
+            Self::Disks => "Storage",
+            Self::Network => "Network",
+            Self::Hardware => "Hardware",
+        }
+    }
 }
 
 pub struct AppData {
     hw_collector: HardwareCollector,
     net_collector: NetworkCollector,
     proc_collector: ProcessCollector,
+    last_refresh_at: Instant,
     pub system: SystemInfo,
     pub hardware: HardwareInfo,
     pub network: NetworkInfo,
     pub processes: ProcessListInfo,
+    pub history: MetricsHistory,
     pub process_sort: ProcessSort,
+    pub process_query: String,
+    pub is_filtering_processes: bool,
+    pub is_paused: bool,
     pub cpu_table_state: TableState,
     pub process_table_state: TableState,
     pub disk_table_state: TableState,
     pub network_table_state: TableState,
     pub active_panel: ActivePanel,
+    pub expanded_panel: Option<ActivePanel>,
 }
 
 impl AppData {
     pub fn new() -> Self {
-        let mut proc_collector = ProcessCollector::new();
-        let mut hw_collector = HardwareCollector::new();
+        let mut hw_collector = HardwareCollector::new_deferred();
         let mut net_collector = NetworkCollector::new();
+        let mut proc_collector = ProcessCollector::new();
         let process_sort = ProcessSort::Cpu;
 
+        // Wait once across all collectors so initial CPU, process, and network deltas are valid.
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + Duration::from_millis(25));
+
         let system = system::collect_info();
-        let hardware = hw_collector.collect();
-        let network = net_collector.collect();
-        let processes = proc_collector.collect(process_sort);
+        let (hardware, cpu_updated) = hw_collector.collect();
+        let (network, net_valid) = net_collector.collect_with_status();
+        let (processes, proc_cpu_updated) = proc_collector.collect_with_status(process_sort);
+
+        let mut history = MetricsHistory::new();
+        history.record_valid(
+            &hardware,
+            cpu_updated,
+            &network,
+            net_valid,
+            &processes,
+            proc_cpu_updated,
+        );
 
         let mut cpu_table_state = TableState::default();
         if !hardware.cpu.cores_usage.is_empty() {
@@ -73,35 +112,154 @@ impl AppData {
             hw_collector,
             net_collector,
             proc_collector,
+            last_refresh_at: Instant::now(),
             system,
             hardware,
             network,
             processes,
+            history,
             process_sort,
+            process_query: String::new(),
+            is_filtering_processes: false,
+            is_paused: false,
             cpu_table_state,
             process_table_state,
             disk_table_state,
             network_table_state,
             active_panel: ActivePanel::Processes,
+            expanded_panel: None,
         }
     }
 
-    pub fn refresh(&mut self) {
-        self.system = system::collect_info();
-        self.hardware = self.hw_collector.collect();
-        self.network = self.net_collector.collect();
-        self.processes = self.proc_collector.collect(self.process_sort);
+    pub fn filtered_processes(&self) -> Vec<&ProcessInfo> {
+        filter_process(&self.processes.processes, &self.process_query)
+    }
 
+    fn filtered_process_count(&self) -> usize {
+        self.filtered_processes().len()
+    }
+
+    fn clamp_all_tables(&mut self) {
+        let visible_proc_count = self.filtered_process_count();
         clamp_table_state(&mut self.cpu_table_state, self.hardware.cpu.cores_usage.len());
-        clamp_table_state(&mut self.process_table_state, self.processes.processes.len());
+        clamp_table_state(&mut self.process_table_state, visible_proc_count);
         clamp_table_state(&mut self.disk_table_state, self.hardware.disks.len());
         clamp_table_state(&mut self.network_table_state, self.network.interfaces.len());
+    }
+
+    fn perform_full_refresh(&mut self) {
+        self.system = system::collect_info();
+        let (hardware, cpu_updated) = self.hw_collector.collect();
+        let (network, net_valid) = self.net_collector.collect_with_status();
+        let (processes, proc_cpu_updated) =
+            self.proc_collector.collect_with_status(self.process_sort);
+
+        self.hardware = hardware;
+        self.network = network;
+        self.processes = processes;
+        self.history.record_valid(
+            &self.hardware,
+            cpu_updated,
+            &self.network,
+            net_valid,
+            &self.processes,
+            proc_cpu_updated,
+        );
+        self.last_refresh_at = Instant::now();
+        self.clamp_all_tables();
+    }
+
+    pub fn refresh_tick(&mut self) {
+        if self.is_paused {
+            return;
+        }
+        if self.last_refresh_at.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
+            return;
+        }
+        self.perform_full_refresh();
+    }
+
+    pub fn refresh_manual(&mut self) -> bool {
+        if self.last_refresh_at.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
+            return false;
+        }
+
+        if self.is_paused {
+            self.system = system::collect_info();
+            self.hw_collector.refresh_memory_and_disks();
+            self.hardware = self.hw_collector.snapshot();
+            self.processes = self.proc_collector.collect_memory_only(self.process_sort);
+            self.last_refresh_at = Instant::now();
+            self.clamp_all_tables();
+            return true;
+        }
+
+        self.perform_full_refresh();
+        true
+    }
+
+    pub fn toggle_pause(&mut self) {
+        self.is_paused = !self.is_paused;
+        if !self.is_paused {
+            self.hw_collector.reset_cpu_baseline();
+            self.net_collector.reset_baseline();
+            self.proc_collector.reset_baseline();
+            self.last_refresh_at = Instant::now();
+        }
+    }
+
+    pub fn toggle_expanded(&mut self) {
+        if self.expanded_panel.is_some() {
+            self.expanded_panel = None;
+        } else {
+            self.expanded_panel = Some(self.active_panel);
+        }
+    }
+
+    pub fn close_expanded(&mut self) {
+        self.expanded_panel = None;
     }
 
     pub fn cycle_process_sort(&mut self) {
         self.process_sort = self.process_sort.next();
         process::sort_processes(&mut self.processes.processes, self.process_sort);
-        clamp_table_state(&mut self.process_table_state, self.processes.processes.len());
+        let visible_proc_count = self.filtered_process_count();
+        clamp_table_state(&mut self.process_table_state, visible_proc_count);
+    }
+
+    pub fn start_process_filter(&mut self) {
+        self.is_filtering_processes = true;
+        self.active_panel = ActivePanel::Processes;
+        if self.expanded_panel.is_some() {
+            self.expanded_panel = Some(ActivePanel::Processes);
+        }
+    }
+
+    pub fn finish_process_filter(&mut self) {
+        self.is_filtering_processes = false;
+    }
+
+    pub fn cancel_or_clear_process_filter(&mut self) {
+        self.process_query.clear();
+        self.is_filtering_processes = false;
+        let visible_proc_count = self.filtered_process_count();
+        clamp_table_state(&mut self.process_table_state, visible_proc_count);
+    }
+
+    pub fn push_filter_char(&mut self, c: char) {
+        self.process_query.push(c);
+        let visible_proc_count = self.filtered_process_count();
+        if visible_proc_count == 0 {
+            self.process_table_state.select(None);
+        } else {
+            self.process_table_state.select(Some(0));
+        }
+    }
+
+    pub fn pop_filter_char(&mut self) {
+        self.process_query.pop();
+        let visible_proc_count = self.filtered_process_count();
+        clamp_table_state(&mut self.process_table_state, visible_proc_count);
     }
 
     pub fn toggle_panel(&mut self) {
@@ -109,14 +267,19 @@ impl AppData {
             ActivePanel::Processes => ActivePanel::CpuCores,
             ActivePanel::CpuCores => ActivePanel::Disks,
             ActivePanel::Disks => ActivePanel::Network,
-            ActivePanel::Network => ActivePanel::Processes,
+            ActivePanel::Network => ActivePanel::Hardware,
+            ActivePanel::Hardware => ActivePanel::Processes,
         };
+        if self.expanded_panel.is_some() {
+            self.expanded_panel = Some(self.active_panel);
+        }
     }
 
     pub fn select_next(&mut self) {
         match self.active_panel {
             ActivePanel::Processes => {
-                step_next(&mut self.process_table_state, self.processes.processes.len())
+                let len = self.filtered_process_count();
+                step_next(&mut self.process_table_state, len);
             }
             ActivePanel::CpuCores => {
                 step_next(&mut self.cpu_table_state, self.hardware.cpu.cores_usage.len())
@@ -125,13 +288,15 @@ impl AppData {
             ActivePanel::Network => {
                 step_next(&mut self.network_table_state, self.network.interfaces.len())
             }
+            ActivePanel::Hardware => {}
         }
     }
 
     pub fn select_prev(&mut self) {
         match self.active_panel {
             ActivePanel::Processes => {
-                step_prev(&mut self.process_table_state, self.processes.processes.len())
+                let len = self.filtered_process_count();
+                step_prev(&mut self.process_table_state, len);
             }
             ActivePanel::CpuCores => {
                 step_prev(&mut self.cpu_table_state, self.hardware.cpu.cores_usage.len())
@@ -140,6 +305,7 @@ impl AppData {
             ActivePanel::Network => {
                 step_prev(&mut self.network_table_state, self.network.interfaces.len())
             }
+            ActivePanel::Hardware => {}
         }
     }
 }
@@ -180,6 +346,21 @@ fn step_prev(state: &mut TableState, len: usize) {
 
 pub fn draw(frame: &mut Frame, app: &mut AppData) {
     let area = frame.area();
+
+    if let Some(panel) = app.expanded_panel {
+        let root = Layout::vertical([
+            Constraint::Length(3),
+            Constraint::Min(10),
+            Constraint::Length(1),
+        ])
+        .split(area);
+
+        render_header(frame, root[0], app);
+        render_expanded_sector(frame, root[1], app, panel);
+        render_footer(frame, root[2], app);
+        return;
+    }
+
     let root = Layout::vertical([
         Constraint::Length(3),
         Constraint::Length(13),
@@ -190,6 +371,9 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
 
     render_header(frame, root[0], app);
 
+    let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
+    let cpu_spark_data = app.history.cpu_usage.as_u64_vec();
+
     if area.width >= 100 {
         let top_cols = Layout::horizontal([
             Constraint::Percentage(28),
@@ -199,7 +383,13 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
         .split(root[1]);
 
         render_system(frame, top_cols[0], &app.system, app.processes.total_count);
-        render_hardware(frame, top_cols[1], &app.hardware);
+        render_hardware(
+            frame,
+            top_cols[1],
+            &app.hardware,
+            &cpu_spark_data,
+            app.active_panel == ActivePanel::Hardware,
+        );
         render_cpu_cores(
             frame,
             top_cols[2],
@@ -218,8 +408,11 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
         render_processes(
             frame,
             bottom_cols[0],
-            &app.processes,
+            &filtered_procs,
+            app.processes.total_count,
             app.process_sort,
+            &app.process_query,
+            app.is_filtering_processes,
             &mut app.process_table_state,
             app.active_panel == ActivePanel::Processes,
         );
@@ -234,6 +427,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
             frame,
             right_stack[1],
             &app.network,
+            &app.history,
             &mut app.network_table_state,
             app.active_panel == ActivePanel::Network,
         );
@@ -241,7 +435,13 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
         let top_cols = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
             .split(root[1]);
         render_system(frame, top_cols[0], &app.system, app.processes.total_count);
-        render_hardware(frame, top_cols[1], &app.hardware);
+        render_hardware(
+            frame,
+            top_cols[1],
+            &app.hardware,
+            &cpu_spark_data,
+            app.active_panel == ActivePanel::Hardware,
+        );
 
         let bottom_stack = Layout::vertical([
             Constraint::Percentage(24),
@@ -261,8 +461,11 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
         render_processes(
             frame,
             bottom_stack[1],
-            &app.processes,
+            &filtered_procs,
+            app.processes.total_count,
             app.process_sort,
+            &app.process_query,
+            app.is_filtering_processes,
             &mut app.process_table_state,
             app.active_panel == ActivePanel::Processes,
         );
@@ -277,12 +480,13 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
             frame,
             bottom_stack[3],
             &app.network,
+            &app.history,
             &mut app.network_table_state,
             app.active_panel == ActivePanel::Network,
         );
     }
 
-    render_footer(frame, root[3]);
+    render_footer(frame, root[3], app);
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
@@ -298,7 +502,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
         "off".to_string()
     };
 
-    let title = Line::from(vec![
+    let mut spans = vec![
         Span::styled(
             " RUSYS ",
             Style::default()
@@ -329,9 +533,31 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
             app.processes.total_count.to_string(),
             Style::default().fg(Color::White),
         ),
-    ]);
+    ];
 
-    let header = Paragraph::new(title).block(Block::bordered());
+    if let Some(panel) = app.expanded_panel {
+        spans.push(Span::raw("  |  "));
+        spans.push(Span::styled(
+            format!(" VIEW: {} ", panel.label()),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    if app.is_paused {
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(
+            " PAUSED ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    let header = Paragraph::new(Line::from(spans)).block(Block::bordered());
     frame.render_widget(header, area);
 }
 
@@ -359,10 +585,27 @@ fn render_system(frame: &mut Frame, area: Rect, sys: &SystemInfo, process_count:
     frame.render_widget(widget, area);
 }
 
-fn render_hardware(frame: &mut Frame, area: Rect, hw: &HardwareInfo) {
+fn render_hardware(
+    frame: &mut Frame,
+    area: Rect,
+    hw: &HardwareInfo,
+    cpu_history: &[u64],
+    is_active: bool,
+) {
+    let title = if is_active {
+        " Hardware [Active] "
+    } else {
+        " Hardware "
+    };
+    let border_color = if is_active {
+        Color::Magenta
+    } else {
+        Color::DarkGray
+    };
+
     let outer = Block::bordered()
-        .title(" Hardware ")
-        .border_style(Style::default().fg(Color::Magenta));
+        .title(title)
+        .border_style(Style::default().fg(border_color));
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -386,6 +629,9 @@ fn render_hardware(frame: &mut Frame, area: Rect, hw: &HardwareInfo) {
     ];
     frame.render_widget(Paragraph::new(cpu_lines), chunks[0]);
 
+    let cpu_row = Layout::horizontal([Constraint::Percentage(62), Constraint::Percentage(38)])
+        .split(chunks[1]);
+
     let cpu_ratio = (hw.cpu.usage_percent as f64 / 100.0).clamp(0.0, 1.0);
     let cpu_gauge = Gauge::default()
         .block(Block::bordered().title(" CPU Usage "))
@@ -396,7 +642,15 @@ fn render_hardware(frame: &mut Frame, area: Rect, hw: &HardwareInfo) {
         )
         .ratio(cpu_ratio)
         .label(format!("{:.1}%", hw.cpu.usage_percent));
-    frame.render_widget(cpu_gauge, chunks[1]);
+    frame.render_widget(cpu_gauge, cpu_row[0]);
+
+    let cpu_spark = Sparkline::default()
+        .block(Block::bordered().title(" CPU 60s "))
+        .data(cpu_history.iter().copied())
+        .max(100)
+        .direction(RenderDirection::LeftToRight)
+        .style(Style::default().fg(usage_color(cpu_ratio)));
+    frame.render_widget(cpu_spark, cpu_row[1]);
 
     let ram_ratio = usage_ratio(hw.ram.used, hw.ram.total);
     let ram_label = format!(
@@ -508,20 +762,40 @@ fn render_cpu_cores(
     frame.render_stateful_widget(table, area, table_state);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_processes(
     frame: &mut Frame,
     area: Rect,
-    procs: &ProcessListInfo,
+    procs: &[&ProcessInfo],
+    total_count: usize,
     sort: ProcessSort,
+    query: &str,
+    is_filtering: bool,
     table_state: &mut TableState,
     is_active: bool,
 ) {
-    let title = if is_active {
-        format!(" Processes ({}) [Sort: {}] [Active] ", procs.total_count, sort.label())
+    let count_label = if query.is_empty() {
+        format!("{}", total_count)
     } else {
-        format!(" Processes ({}) [Sort: {}] ", procs.total_count, sort.label())
+        format!("{}/{}", procs.len(), total_count)
     };
-    let border_color = if is_active {
+    let filter_label = if !query.is_empty() || is_filtering {
+        format!(" [Filter: {}]", query)
+    } else {
+        String::new()
+    };
+    let active_label = if is_active { " [Active]" } else { "" };
+    let title = format!(
+        " Processes ({}) [Sort: {}]{}{} ",
+        count_label,
+        sort.label(),
+        filter_label,
+        active_label
+    );
+
+    let border_color = if is_filtering {
+        Color::Yellow
+    } else if is_active {
         Color::Cyan
     } else {
         Color::DarkGray
@@ -544,7 +818,6 @@ fn render_processes(
         .bottom_margin(1);
 
     let rows: Vec<Row> = procs
-        .processes
         .iter()
         .map(|proc_item| {
             let cpu_ratio = (proc_item.cpu_usage as f64 / 100.0).clamp(0.0, 1.0);
@@ -579,25 +852,40 @@ fn render_processes(
 
     frame.render_stateful_widget(table, chunks[0], table_state);
 
-    let detail = if let Some(selected) = table_state
-        .selected()
-        .and_then(|idx| procs.processes.get(idx))
-    {
-        format!(
+    let detail_line = if is_filtering {
+        Line::from(vec![
+            Span::styled(
+                "Filter: ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("{}_", query), Style::default().fg(Color::White)),
+            Span::styled(
+                "  (Enter: apply | Esc: clear)",
+                Style::default().fg(Color::DarkGray),
+            ),
+        ])
+    } else if let Some(selected) = table_state.selected().and_then(|idx| procs.get(idx)) {
+        Line::from(format!(
             "Selected: {} (PID {}) | Virt: {} | State: {}",
             selected.name,
             selected.pid,
             format_bytes(selected.virtual_memory),
             selected.status
-        )
+        ))
+        .style(Style::default().fg(Color::Gray))
+    } else if !query.is_empty() {
+        Line::from(format!(
+            "No processes matching '{}' (Esc to clear filter)",
+            query
+        ))
+        .style(Style::default().fg(Color::Yellow))
     } else {
-        "No process selected".to_string()
+        Line::from("No process selected").style(Style::default().fg(Color::Gray))
     };
 
-    frame.render_widget(
-        Paragraph::new(Line::from(detail)).style(Style::default().fg(Color::Gray)),
-        chunks[1],
-    );
+    frame.render_widget(Paragraph::new(detail_line), chunks[1]);
 }
 
 fn render_disks(
@@ -686,6 +974,7 @@ fn render_network(
     frame: &mut Frame,
     area: Rect,
     net: &NetworkInfo,
+    history: &MetricsHistory,
     table_state: &mut TableState,
     is_active: bool,
 ) {
@@ -750,10 +1039,11 @@ fn render_network(
 
     frame.render_stateful_widget(table, chunks[0], table_state);
 
-    let detail_lines = if let Some(iface) = table_state
+    let selected_iface = table_state
         .selected()
-        .and_then(|idx| net.interfaces.get(idx))
-    {
+        .and_then(|idx| net.interfaces.get(idx));
+
+    let detail_lines = if let Some(iface) = selected_iface {
         let ips = if iface.ip_addresses.is_empty() {
             "none".to_string()
         } else {
@@ -779,51 +1069,717 @@ fn render_network(
         vec![Line::from("No network interface selected")]
     };
 
+    if inner.width >= 56 {
+        let bottom_split =
+            Layout::horizontal([Constraint::Percentage(72), Constraint::Percentage(28)])
+                .split(chunks[1]);
+
+        frame.render_widget(
+            Paragraph::new(detail_lines).style(Style::default().fg(Color::Gray)),
+            bottom_split[0],
+        );
+
+        let rx_spark_data = selected_iface
+            .and_then(|iface| history.net_interfaces.get(&iface.name))
+            .map(|(down, _)| down.as_u64_vec())
+            .unwrap_or_else(|| history.net_total_down.as_u64_vec());
+
+        let spark_rows =
+            Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).split(bottom_split[1]);
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "RX 60s",
+                Style::default().fg(Color::Cyan),
+            ))),
+            spark_rows[0],
+        );
+        frame.render_widget(
+            Sparkline::default()
+                .data(rx_spark_data)
+                .direction(RenderDirection::LeftToRight)
+                .style(Style::default().fg(Color::Cyan)),
+            spark_rows[1],
+        );
+    } else {
+        frame.render_widget(
+            Paragraph::new(detail_lines).style(Style::default().fg(Color::Gray)),
+            chunks[1],
+        );
+    }
+}
+
+fn render_expanded_sector(
+    frame: &mut Frame,
+    area: Rect,
+    app: &mut AppData,
+    panel: ActivePanel,
+) {
+    match panel {
+        ActivePanel::Hardware => render_expanded_hardware(frame, area, app),
+        ActivePanel::CpuCores => render_expanded_cpu_cores(frame, area, app),
+        ActivePanel::Processes => render_expanded_processes(frame, area, app),
+        ActivePanel::Disks => render_expanded_disks(frame, area, app),
+        ActivePanel::Network => render_expanded_network(frame, area, app),
+    }
+}
+
+fn render_expanded_hardware(frame: &mut Frame, area: Rect, app: &AppData) {
+    let chunks = Layout::vertical([
+        Constraint::Length(4),
+        Constraint::Percentage(48),
+        Constraint::Percentage(52),
+    ])
+    .split(area);
+
+    let ram_pct = usage_ratio(app.hardware.ram.used, app.hardware.ram.total) * 100.0;
+    let swap_pct = usage_ratio(app.hardware.swap.used, app.hardware.swap.total) * 100.0;
+    let summary = vec![
+        Line::from(vec![
+            Span::styled("CPU: ", Style::default().fg(Color::Gray).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(
+                    "{} ({} MHz, {} cores)  |  Usage: {:.1}%",
+                    app.hardware.cpu.name,
+                    app.hardware.cpu.frequency,
+                    app.hardware.cpu.cores,
+                    app.hardware.cpu.usage_percent
+                ),
+                Style::default().fg(Color::White),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("Memory: ", Style::default().fg(Color::Gray).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(
+                    "RAM {:.1}% ({} / {})  |  Swap {:.1}% ({} / {})  |  Samples: {}/{}",
+                    ram_pct,
+                    format_bytes(app.hardware.ram.used),
+                    format_bytes(app.hardware.ram.total),
+                    swap_pct,
+                    format_bytes(app.hardware.swap.used),
+                    format_bytes(app.hardware.swap.total),
+                    app.history.sample_count(),
+                    MAX_HISTORY_SAMPLES
+                ),
+                Style::default().fg(Color::White),
+            ),
+        ]),
+    ];
+
     frame.render_widget(
-        Paragraph::new(detail_lines).style(Style::default().fg(Color::Gray)),
+        Paragraph::new(summary).block(
+            Block::bordered()
+                .title(" Hardware Overview [Expanded] ")
+                .border_style(Style::default().fg(Color::Magenta)),
+        ),
+        chunks[0],
+    );
+
+    let x_bounds = [-(MAX_HISTORY_SAMPLES as f64 - 1.0), 0.0];
+    let cpu_pts = app.history.cpu_usage.as_chart_points();
+    let cpu_datasets = vec![Dataset::default()
+        .name(format!("CPU {:.1}%", app.hardware.cpu.usage_percent))
+        .marker(symbols::Marker::Braille)
+        .graph_type(GraphType::Line)
+        .style(Style::default().fg(Color::Green))
+        .data(&cpu_pts)];
+
+    let cpu_chart = Chart::new(cpu_datasets)
+        .block(
+            Block::bordered()
+                .title(" Global CPU Usage (60 Samples) ")
+                .border_style(Style::default().fg(Color::Green)),
+        )
+        .x_axis(time_x_axis(x_bounds))
+        .y_axis(percent_y_axis())
+        .legend_position(Some(LegendPosition::TopRight));
+    frame.render_widget(cpu_chart, chunks[1]);
+
+    let ram_pts = app.history.ram_usage_pct.as_chart_points();
+    let swap_pts = app.history.swap_usage_pct.as_chart_points();
+    let mem_datasets = vec![
+        Dataset::default()
+            .name(format!("RAM {:.1}%", ram_pct))
+            .marker(symbols::Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(Color::Cyan))
+            .data(&ram_pts),
+        Dataset::default()
+            .name(format!("Swap {:.1}%", swap_pct))
+            .marker(symbols::Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(Color::Magenta))
+            .data(&swap_pts),
+    ];
+
+    let mem_chart = Chart::new(mem_datasets)
+        .block(
+            Block::bordered()
+                .title(" RAM & Swap Usage History (60 Samples) ")
+                .border_style(Style::default().fg(Color::Magenta)),
+        )
+        .x_axis(time_x_axis(x_bounds))
+        .y_axis(percent_y_axis())
+        .legend_position(Some(LegendPosition::TopRight));
+    frame.render_widget(mem_chart, chunks[2]);
+}
+
+fn render_expanded_cpu_cores(frame: &mut Frame, area: Rect, app: &mut AppData) {
+    let chunks = Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(area);
+
+    let bars: Vec<Bar> = app
+        .hardware
+        .cpu
+        .cores_usage
+        .iter()
+        .enumerate()
+        .map(|(idx, core)| {
+            let ratio = (core.usage_percent as f64 / 100.0).clamp(0.0, 1.0);
+            let is_selected = app.cpu_table_state.selected() == Some(idx);
+            let bar_color = if is_selected {
+                Color::Cyan
+            } else {
+                usage_color(ratio)
+            };
+            Bar::with_label(core.name.clone(), core.usage_percent.round() as u64)
+                .text_value(format!("{:.0}%", core.usage_percent))
+                .style(Style::default().fg(bar_color))
+        })
+        .collect();
+
+    let bar_chart = BarChart::new(bars)
+        .block(
+            Block::bordered()
+                .title(format!(
+                    " CPU Cores Load ({} cores | Global: {:.1}%) [Expanded] ",
+                    app.hardware.cpu.cores, app.hardware.cpu.usage_percent
+                ))
+                .border_style(Style::default().fg(Color::Green)),
+        )
+        .bar_width(5)
+        .bar_gap(2)
+        .max(100)
+        .label_style(Style::default().fg(Color::White))
+        .value_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD));
+    frame.render_widget(bar_chart, chunks[0]);
+
+    let bottom = Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)])
+        .split(chunks[1]);
+
+    render_cpu_cores(
+        frame,
+        bottom[0],
+        &app.hardware,
+        &mut app.cpu_table_state,
+        true,
+    );
+
+    let selected_idx = app.cpu_table_state.selected().unwrap_or(0);
+    let selected_core_name = app
+        .hardware
+        .cpu
+        .cores_usage
+        .get(selected_idx)
+        .map(|c| c.name.as_str())
+        .unwrap_or("Core");
+    let selected_core_val = app
+        .hardware
+        .cpu
+        .cores_usage
+        .get(selected_idx)
+        .map(|c| c.usage_percent)
+        .unwrap_or(0.0);
+
+    let x_bounds = [-(MAX_HISTORY_SAMPLES as f64 - 1.0), 0.0];
+    let global_pts = app.history.cpu_usage.as_chart_points();
+    let core_pts = app
+        .history
+        .per_core
+        .get(selected_idx)
+        .map(|s| s.as_chart_points())
+        .unwrap_or_default();
+
+    let datasets = vec![
+        Dataset::default()
+            .name(format!("Global {:.1}%", app.hardware.cpu.usage_percent))
+            .marker(symbols::Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(Color::Green))
+            .data(&global_pts),
+        Dataset::default()
+            .name(format!("{} {:.1}%", selected_core_name, selected_core_val))
+            .marker(symbols::Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(Color::Cyan))
+            .data(&core_pts),
+    ];
+
+    let core_chart = Chart::new(datasets)
+        .block(
+            Block::bordered()
+                .title(format!(
+                    " {} vs Global CPU (60 Samples) ",
+                    selected_core_name
+                ))
+                .border_style(Style::default().fg(Color::Cyan)),
+        )
+        .x_axis(time_x_axis(x_bounds))
+        .y_axis(percent_y_axis())
+        .legend_position(Some(LegendPosition::TopRight));
+    frame.render_widget(core_chart, bottom[1]);
+}
+
+fn render_expanded_processes(frame: &mut Frame, area: Rect, app: &mut AppData) {
+    let chunks = Layout::vertical([Constraint::Percentage(48), Constraint::Percentage(52)])
+        .split(area);
+    let top_cols = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(chunks[0]);
+
+    let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
+
+    let top_bars: Vec<Bar> = filtered_procs
+        .iter()
+        .take(7)
+        .map(|proc_info| {
+            let short_name: String = proc_info.name.chars().take(8).collect();
+            let cpu_val = proc_info.cpu_usage.round().max(0.0) as u64;
+            let color = usage_color((proc_info.cpu_usage as f64 / 100.0).clamp(0.0, 1.0));
+            Bar::with_label(short_name, cpu_val)
+                .text_value(format!("{:.1}%", proc_info.cpu_usage))
+                .style(Style::default().fg(color))
+        })
+        .collect();
+
+    let max_bar_cpu = filtered_procs
+        .iter()
+        .take(7)
+        .map(|p| p.cpu_usage.ceil() as u64)
+        .max()
+        .unwrap_or(10)
+        .max(10);
+
+    let proc_bars = BarChart::new(top_bars)
+        .block(
+            Block::bordered()
+                .title(format!(
+                    " Top Processes CPU% (Sort: {}) [Expanded] ",
+                    app.process_sort.label()
+                ))
+                .border_style(Style::default().fg(Color::Cyan)),
+        )
+        .bar_width(7)
+        .bar_gap(2)
+        .max(max_bar_cpu)
+        .label_style(Style::default().fg(Color::White))
+        .value_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD));
+    frame.render_widget(proc_bars, top_cols[0]);
+
+    let selected_proc = app
+        .process_table_state
+        .selected()
+        .and_then(|idx| filtered_procs.get(idx).copied());
+
+    let x_bounds = [-(MAX_HISTORY_SAMPLES as f64 - 1.0), 0.0];
+    let proc_entry = selected_proc.and_then(|p| {
+        app.history
+            .processes
+            .get(&p.pid)
+            .filter(|entry| entry.start_time == p.start_time && entry.name == p.name)
+    });
+    let proc_cpu_pts = proc_entry
+        .map(|entry| entry.cpu.as_chart_points())
+        .unwrap_or_default();
+    let max_proc_cpu = proc_entry
+        .map(|entry| entry.cpu.max_value())
+        .unwrap_or(0.0)
+        .max(10.0)
+        .ceil();
+
+    let proc_mem_spark = proc_entry
+        .map(|entry| entry.mem_mb.as_u64_vec())
+        .unwrap_or_default();
+    let proc_mem_peak_mb = proc_entry
+        .map(|entry| entry.mem_mb.max_value())
+        .unwrap_or(0.0);
+
+    let proc_title = match selected_proc {
+        Some(p) => format!(
+            " {} (PID {}) CPU History (60 Samples) ",
+            p.name, p.pid
+        ),
+        None => " Selected Process CPU History (60 Samples) ".to_string(),
+    };
+    let proc_label = selected_proc
+        .map(|p| format!("CPU {:.1}%", p.cpu_usage))
+        .unwrap_or_else(|| "CPU %".to_string());
+
+    let right_split =
+        Layout::vertical([Constraint::Min(6), Constraint::Length(4)]).split(top_cols[1]);
+
+    let datasets = vec![Dataset::default()
+        .name(proc_label)
+        .marker(symbols::Marker::Braille)
+        .graph_type(GraphType::Line)
+        .style(Style::default().fg(Color::Yellow))
+        .data(&proc_cpu_pts)];
+
+    let y_mid = format!("{:.0}%", max_proc_cpu / 2.0);
+    let y_top = format!("{:.0}%", max_proc_cpu);
+    let proc_chart = Chart::new(datasets)
+        .block(
+            Block::bordered()
+                .title(proc_title)
+                .border_style(Style::default().fg(Color::Yellow)),
+        )
+        .x_axis(time_x_axis(x_bounds))
+        .y_axis(
+            Axis::default()
+                .title("CPU%")
+                .style(Style::default().fg(Color::Gray))
+                .bounds([0.0, max_proc_cpu])
+                .labels(["0%".to_string(), y_mid, y_top]),
+        )
+        .legend_position(Some(LegendPosition::TopRight));
+    frame.render_widget(proc_chart, right_split[0]);
+
+    let mem_title = match selected_proc {
+        Some(p) => format!(
+            " RAM History: {} (Peak: {:.1} MB) ",
+            format_bytes(p.memory),
+            proc_mem_peak_mb
+        ),
+        None => " RAM History (60 Samples) ".to_string(),
+    };
+    let mem_spark = Sparkline::default()
+        .block(
+            Block::bordered()
+                .title(mem_title)
+                .border_style(Style::default().fg(Color::Magenta)),
+        )
+        .data(proc_mem_spark)
+        .direction(RenderDirection::LeftToRight)
+        .style(Style::default().fg(Color::Magenta));
+    frame.render_widget(mem_spark, right_split[1]);
+
+    render_processes(
+        frame,
         chunks[1],
+        &filtered_procs,
+        app.processes.total_count,
+        app.process_sort,
+        &app.process_query,
+        app.is_filtering_processes,
+        &mut app.process_table_state,
+        true,
     );
 }
 
-fn render_footer(frame: &mut Frame, area: Rect) {
-    let footer = Paragraph::new(Line::from(vec![
-        Span::styled(
-            " [q / Esc] ",
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("Quit  "),
-        Span::styled(
-            "[r] ",
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("Refresh  "),
-        Span::styled(
-            "[s] ",
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("Sort Procs  "),
-        Span::styled(
-            "[Tab] ",
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("Switch Panel  "),
-        Span::styled(
-            "[↑/↓ or j/k] ",
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("Select Row"),
-    ]));
-    frame.render_widget(footer, area);
+fn render_expanded_disks(frame: &mut Frame, area: Rect, app: &mut AppData) {
+    let chunks = Layout::vertical([Constraint::Percentage(54), Constraint::Percentage(46)])
+        .split(area);
+
+    let disk_bars: Vec<Bar> = app
+        .hardware
+        .disks
+        .iter()
+        .enumerate()
+        .map(|(idx, disk)| {
+            let raw_label = if disk.mount_point.is_empty() {
+                disk.name.as_str()
+            } else {
+                disk.mount_point.as_str()
+            };
+            let short_label: String = raw_label.chars().take(10).collect();
+            let pct = usage_ratio(disk.used, disk.total) * 100.0;
+            let is_selected = app.disk_table_state.selected() == Some(idx);
+            let color = if is_selected {
+                Color::Cyan
+            } else {
+                usage_color(pct / 100.0)
+            };
+            Bar::with_label(short_label, pct.round() as u64)
+                .text_value(format!("{:.0}%", pct))
+                .style(Style::default().fg(color))
+        })
+        .collect();
+
+    let bar_chart = BarChart::new(disk_bars)
+        .block(
+            Block::bordered()
+                .title(" Storage Usage by Volume (%) [Expanded] ")
+                .border_style(Style::default().fg(Color::Yellow)),
+        )
+        .bar_width(9)
+        .bar_gap(3)
+        .max(100)
+        .label_style(Style::default().fg(Color::White))
+        .value_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD));
+    frame.render_widget(bar_chart, chunks[0]);
+
+    let bottom = Layout::horizontal([Constraint::Percentage(62), Constraint::Percentage(38)])
+        .split(chunks[1]);
+
+    render_disks(
+        frame,
+        bottom[0],
+        &app.hardware,
+        &mut app.disk_table_state,
+        true,
+    );
+
+    let detail_block = Block::bordered()
+        .title(" Selected Volume ")
+        .border_style(Style::default().fg(Color::Yellow));
+    let inner = detail_block.inner(bottom[1]);
+    frame.render_widget(detail_block, bottom[1]);
+
+    if let Some(disk) = app
+        .disk_table_state
+        .selected()
+        .and_then(|idx| app.hardware.disks.get(idx))
+    {
+        let ratio = usage_ratio(disk.used, disk.total);
+        let parts = Layout::vertical([Constraint::Min(5), Constraint::Length(3)]).split(inner);
+        let lines = vec![
+            kv_line("Device", disk.name.as_str()),
+            kv_line("Mount", disk.mount_point.as_str()),
+            kv_line("FS", disk.file_system.as_str()),
+            kv_line("Used", format_bytes(disk.used)),
+            kv_line("Available", format_bytes(disk.available)),
+            kv_line("Total", format_bytes(disk.total)),
+        ];
+        frame.render_widget(Paragraph::new(lines), parts[0]);
+        let gauge = Gauge::default()
+            .block(Block::bordered().title(" Capacity "))
+            .gauge_style(
+                Style::default()
+                    .fg(usage_color(ratio))
+                    .bg(Color::DarkGray),
+            )
+            .ratio(ratio)
+            .label(format!("{:.1}% used", ratio * 100.0));
+        frame.render_widget(gauge, parts[1]);
+    } else {
+        frame.render_widget(Paragraph::new("No storage device selected"), inner);
+    }
+}
+
+fn render_expanded_network(frame: &mut Frame, area: Rect, app: &mut AppData) {
+    let chunks = Layout::vertical([Constraint::Percentage(56), Constraint::Percentage(44)])
+        .split(area);
+
+    let selected_iface = app
+        .network_table_state
+        .selected()
+        .and_then(|idx| app.network.interfaces.get(idx));
+
+    let (down_pts, up_pts, chart_title, down_now, up_now) = if let Some(iface) = selected_iface {
+        let (d, u) = app
+            .history
+            .net_interfaces
+            .get(&iface.name)
+            .map(|(down, up)| (down.as_chart_points(), up.as_chart_points()))
+            .unwrap_or_default();
+        (
+            d,
+            u,
+            format!(" Network Throughput — {} (60 Samples) [Expanded] ", iface.name),
+            iface.download_speed,
+            iface.upload_speed,
+        )
+    } else {
+        (
+            app.history.net_total_down.as_chart_points(),
+            app.history.net_total_up.as_chart_points(),
+            " Network Throughput — All Interfaces (60 Samples) [Expanded] ".to_string(),
+            app.history.net_total_down.latest().unwrap_or(0.0),
+            app.history.net_total_up.latest().unwrap_or(0.0),
+        )
+    };
+
+    let max_speed = down_pts
+        .iter()
+        .chain(up_pts.iter())
+        .map(|(_, y)| *y)
+        .fold(0.0_f64, f64::max);
+    let y_max = (max_speed.max(1024.0) * 1.15).ceil();
+
+    let x_bounds = [-(MAX_HISTORY_SAMPLES as f64 - 1.0), 0.0];
+    let datasets = vec![
+        Dataset::default()
+            .name(format!("Down {}", format_speed(down_now)))
+            .marker(symbols::Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(Color::Cyan))
+            .data(&down_pts),
+        Dataset::default()
+            .name(format!("Up {}", format_speed(up_now)))
+            .marker(symbols::Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::default().fg(Color::Magenta))
+            .data(&up_pts),
+    ];
+
+    let net_chart = Chart::new(datasets)
+        .block(
+            Block::bordered()
+                .title(chart_title)
+                .border_style(Style::default().fg(Color::Blue)),
+        )
+        .x_axis(time_x_axis(x_bounds))
+        .y_axis(
+            Axis::default()
+                .title("Speed")
+                .style(Style::default().fg(Color::Gray))
+                .bounds([0.0, y_max])
+                .labels([
+                    format_speed(0.0),
+                    format_speed(y_max / 2.0),
+                    format_speed(y_max),
+                ]),
+        )
+        .legend_position(Some(LegendPosition::TopRight));
+    frame.render_widget(net_chart, chunks[0]);
+
+    render_network(
+        frame,
+        chunks[1],
+        &app.network,
+        &app.history,
+        &mut app.network_table_state,
+        true,
+    );
+}
+
+fn time_x_axis<'a>(bounds: [f64; 2]) -> Axis<'a> {
+    Axis::default()
+        .title("Time")
+        .style(Style::default().fg(Color::Gray))
+        .bounds(bounds)
+        .labels(["-59s", "-30s", "now"])
+}
+
+fn percent_y_axis<'a>() -> Axis<'a> {
+    Axis::default()
+        .title("%")
+        .style(Style::default().fg(Color::Gray))
+        .bounds([0.0, 100.0])
+        .labels(["0%", "50%", "100%"])
+}
+
+fn render_footer(frame: &mut Frame, area: Rect, app: &AppData) {
+    let spans = if app.is_filtering_processes {
+        vec![
+            Span::styled(
+                " [Type] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Filter by Name  "),
+            Span::styled(
+                "[Backspace] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Delete  "),
+            Span::styled(
+                "[Enter] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Apply  "),
+            Span::styled(
+                "[Esc] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Clear"),
+        ]
+    } else {
+        let esc_label = if app.expanded_panel.is_some() {
+            "Back  "
+        } else if !app.process_query.is_empty() {
+            "Clear  "
+        } else {
+            "Quit  "
+        };
+        let enter_label = if app.expanded_panel.is_some() {
+            "Close  "
+        } else {
+            "Graph  "
+        };
+        let space_label = if app.is_paused {
+            "Resume  "
+        } else {
+            "Pause  "
+        };
+
+        vec![
+            Span::styled(
+                " [q/Esc] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(esc_label),
+            Span::styled(
+                "[Enter] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(enter_label),
+            Span::styled(
+                "[Space] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(space_label),
+            Span::styled(
+                "[r] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Refresh  "),
+            Span::styled(
+                "[/] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Filter  "),
+            Span::styled(
+                "[s] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Sort  "),
+            Span::styled(
+                "[Tab] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Panel  "),
+            Span::styled(
+                "[↑/↓] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Select"),
+        ]
+    };
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn kv_line(key: &str, value: impl Into<String>) -> Line<'static> {
@@ -915,7 +1871,9 @@ fn format_uptime(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_bytes, format_speed, format_uptime, usage_bar, usage_ratio};
+    use super::{
+        format_bytes, format_speed, format_uptime, usage_bar, usage_ratio, ActivePanel, AppData,
+    };
 
     #[test]
     fn formats_bytes_units() {
@@ -949,5 +1907,110 @@ mod tests {
         assert_eq!(usage_bar(0.0, 4), "░░░░");
         assert_eq!(usage_bar(0.5, 4), "██░░");
         assert_eq!(usage_bar(1.0, 4), "████");
+    }
+
+    #[test]
+    fn debounces_consecutive_manual_refreshes() {
+        let mut app = AppData::new();
+        assert_eq!(app.history.sample_count(), 1);
+
+        // Consecutive manual refresh immediately after startup is debounced
+        assert!(!app.refresh_manual());
+        assert_eq!(app.history.sample_count(), 1);
+
+        // After MINIMUM_CPU_UPDATE_INTERVAL, manual refresh succeeds and records 1 valid sample
+        std::thread::sleep(
+            sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(30),
+        );
+        assert!(app.refresh_manual());
+        assert_eq!(app.history.sample_count(), 2);
+
+        // Immediate second manual refresh right after is blocked
+        assert!(!app.refresh_manual());
+        assert_eq!(app.history.sample_count(), 2);
+    }
+
+    #[test]
+    fn pause_freezes_tick_updates_and_resume_resets_baselines() {
+        let mut app = AppData::new();
+        assert!(!app.is_paused);
+        assert_eq!(app.history.sample_count(), 1);
+
+        app.toggle_pause();
+        assert!(app.is_paused);
+
+        std::thread::sleep(
+            sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(30),
+        );
+
+        // Tick does nothing while paused
+        app.refresh_tick();
+        assert_eq!(app.history.sample_count(), 1);
+
+        // Manual refresh while paused updates non-rate state without adding history samples
+        assert!(app.refresh_manual());
+        assert_eq!(app.history.sample_count(), 1);
+
+        // Resuming re-baselines collectors without recording a spike sample
+        app.toggle_pause();
+        assert!(!app.is_paused);
+        assert_eq!(app.history.sample_count(), 1);
+
+        // Next tick after minimum interval records clean post-resume sample
+        std::thread::sleep(
+            sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(30),
+        );
+        app.refresh_tick();
+        assert_eq!(app.history.sample_count(), 2);
+    }
+
+    #[test]
+    fn cycles_panels_and_toggles_expanded_view() {
+        let mut app = AppData::new();
+        assert_eq!(app.active_panel, ActivePanel::Processes);
+        assert_eq!(app.expanded_panel, None);
+
+        app.toggle_expanded();
+        assert_eq!(app.expanded_panel, Some(ActivePanel::Processes));
+
+        app.toggle_panel();
+        assert_eq!(app.active_panel, ActivePanel::CpuCores);
+        assert_eq!(app.expanded_panel, Some(ActivePanel::CpuCores));
+
+        app.toggle_panel();
+        assert_eq!(app.active_panel, ActivePanel::Disks);
+        app.toggle_panel();
+        assert_eq!(app.active_panel, ActivePanel::Network);
+        app.toggle_panel();
+        assert_eq!(app.active_panel, ActivePanel::Hardware);
+        app.toggle_panel();
+        assert_eq!(app.active_panel, ActivePanel::Processes);
+
+        app.close_expanded();
+        assert_eq!(app.expanded_panel, None);
+    }
+
+    #[test]
+    fn manages_interactive_process_filtering() {
+        let mut app = AppData::new();
+        app.start_process_filter();
+        assert!(app.is_filtering_processes);
+
+        for ch in "nonexistent_proc_xyz".chars() {
+            app.push_filter_char(ch);
+        }
+        assert!(app.filtered_processes().is_empty());
+        assert_eq!(app.process_table_state.selected(), None);
+
+        app.pop_filter_char();
+        assert_eq!(app.process_query, "nonexistent_proc_xy");
+
+        app.finish_process_filter();
+        assert!(!app.is_filtering_processes);
+        assert_eq!(app.process_query, "nonexistent_proc_xy");
+
+        app.cancel_or_clear_process_filter();
+        assert!(app.process_query.is_empty());
+        assert!(!app.filtered_processes().is_empty());
     }
 }
