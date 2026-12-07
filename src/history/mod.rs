@@ -1,77 +1,105 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering;
 use std::time::Instant;
 
 use crate::{
     hardware::HardwareInfo,
     network::NetworkInfo,
-    process::ProcessListInfo,
+    process::{ProcessInfo, ProcessListInfo},
 };
 
 pub const MAX_HISTORY_SAMPLES: usize = 60;
 
+pub const MAX_TRACKED_PROCESSES: usize = 30;
+
 #[derive(Clone)]
 pub struct SampleSeries {
-    values: VecDeque<f64>,
+    values: Vec<f32>,
+    head: usize,
     capacity: usize,
 }
 
 impl SampleSeries {
     pub fn new(capacity: usize) -> Self {
         Self {
-            values: VecDeque::with_capacity(capacity),
+            values: Vec::new(),
+            head: 0,
             capacity: capacity.max(1),
         }
     }
 
     pub fn push(&mut self, value: f64) {
-        if self.values.len() >= self.capacity {
-            self.values.pop_front();
-        }
         let sanitized = if value.is_finite() {
-            value.max(0.0)
+            value.max(0.0).min(f32::MAX as f64) as f32
         } else {
             0.0
         };
-        self.values.push_back(sanitized);
+
+        if self.values.len() < self.capacity {
+            self.values.push(sanitized);
+        } else {
+            self.values[self.head] = sanitized;
+            self.head = (self.head + 1) % self.capacity;
+        }
     }
 
     pub fn len(&self) -> usize {
         self.values.len()
     }
 
+    fn iter(&self) -> impl Iterator<Item = f32> + '_ {
+        self.values[self.head..]
+            .iter()
+            .chain(&self.values[..self.head])
+            .copied()
+    }
+
+    pub fn fill_u64(&self, out: &mut Vec<u64>) {
+        out.clear();
+        out.extend(self.iter().map(|v| v.round() as u64));
+    }
+
+    pub fn fill_chart_points(&self, out: &mut Vec<(f64, f64)>) {
+        out.clear();
+        let len = self.values.len();
+        out.extend(
+            self.iter()
+                .enumerate()
+                .map(|(idx, val)| (-((len - 1 - idx) as f64), val as f64)),
+        );
+    }
+
     pub fn as_u64_vec(&self) -> Vec<u64> {
-        self.values.iter().map(|v| v.round() as u64).collect()
+        let mut out = Vec::with_capacity(self.values.len());
+        self.fill_u64(&mut out);
+        out
     }
 
     pub fn as_chart_points(&self) -> Vec<(f64, f64)> {
-        let len = self.values.len();
-        if len == 0 {
-            return Vec::new();
-        }
-        self.values
-            .iter()
-            .enumerate()
-            .map(|(idx, &val)| {
-                let x = -((len - 1 - idx) as f64);
-                (x, val)
-            })
-            .collect()
+        let mut out = Vec::with_capacity(self.values.len());
+        self.fill_chart_points(&mut out);
+        out
     }
 
     pub fn max_value(&self) -> f64 {
-        self.values.iter().copied().fold(0.0_f64, f64::max)
+        self.values.iter().copied().fold(0.0_f32, f32::max) as f64
     }
 
     pub fn latest(&self) -> Option<f64> {
-        self.values.back().copied()
+        if self.values.is_empty() {
+            return None;
+        }
+        let idx = (self.head + self.values.len() - 1) % self.values.len();
+        Some(self.values[idx] as f64)
     }
 }
 
 pub struct ProcessHistoryEntry {
     pub start_time: u64,
-    pub name: String,
+    pub name: Box<str>,
     pub cpu: SampleSeries,
     pub mem_mb: SampleSeries,
+    last_seen: u64,
 }
 
 pub struct MetricsHistory {
@@ -83,6 +111,8 @@ pub struct MetricsHistory {
     pub net_total_up: SampleSeries,
     pub net_interfaces: HashMap<String, (SampleSeries, SampleSeries)>,
     pub processes: HashMap<u32, ProcessHistoryEntry>,
+    pinned_pid: Option<u32>,
+    tick: u64,
     last_recorded_at: Option<Instant>,
 }
 
@@ -97,8 +127,14 @@ impl MetricsHistory {
             net_total_up: SampleSeries::new(MAX_HISTORY_SAMPLES),
             net_interfaces: HashMap::new(),
             processes: HashMap::new(),
+            pinned_pid: None,
+            tick: 0,
             last_recorded_at: None,
         }
+    }
+
+    pub fn set_pinned_pid(&mut self, pid: Option<u32>) {
+        self.pinned_pid = pid;
     }
 
     pub fn record_valid(
@@ -143,48 +179,61 @@ impl MetricsHistory {
 
         let mut total_down = 0.0_f64;
         let mut total_up = 0.0_f64;
-        let mut active_ifaces = HashSet::with_capacity(net.interfaces.len());
+        let mut active_ifaces: HashSet<&str> = HashSet::with_capacity(net.interfaces.len());
 
         for iface in &net.interfaces {
             total_down += iface.download_speed.max(0.0);
             total_up += iface.upload_speed.max(0.0);
-            active_ifaces.insert(iface.name.clone());
+            active_ifaces.insert(iface.name.as_str());
 
-            let entry = self.net_interfaces.entry(iface.name.clone()).or_insert_with(|| {
-                (
-                    SampleSeries::new(MAX_HISTORY_SAMPLES),
-                    SampleSeries::new(MAX_HISTORY_SAMPLES),
-                )
-            });
-            entry.0.push(iface.download_speed);
-            entry.1.push(iface.upload_speed);
+            if !self.net_interfaces.contains_key(iface.name.as_str()) {
+                self.net_interfaces.insert(
+                    iface.name.clone(),
+                    (
+                        SampleSeries::new(MAX_HISTORY_SAMPLES),
+                        SampleSeries::new(MAX_HISTORY_SAMPLES),
+                    ),
+                );
+            }
+            if let Some((down, up)) = self.net_interfaces.get_mut(iface.name.as_str()) {
+                down.push(iface.download_speed);
+                up.push(iface.upload_speed);
+            }
         }
         self.net_interfaces
-            .retain(|name, _| active_ifaces.contains(name));
+            .retain(|name, _| active_ifaces.contains(name.as_str()));
 
         self.net_total_down.push(total_down);
         self.net_total_up.push(total_up);
 
-        let mut active_pids = HashSet::with_capacity(procs.processes.len());
-        for proc_info in &procs.processes {
-            active_pids.insert(proc_info.pid);
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        let keep = select_tracked(&procs.processes);
+
+        for (i, proc_info) in procs.processes.iter().enumerate() {
+            if let Some(keep) = &keep {
+                if !keep[i] && Some(proc_info.pid) != self.pinned_pid {
+                    continue;
+                }
+            }
+
             let mem_mb = proc_info.memory as f64 / (1024.0 * 1024.0);
             let cpu = proc_info.cpu_usage as f64;
 
-            let matches_existing = self
-                .processes
-                .get(&proc_info.pid)
-                .map(|entry| {
-                    entry.start_time == proc_info.start_time && entry.name == proc_info.name
-                })
-                .unwrap_or(false);
-
-            if matches_existing {
-                if let Some(entry) = self.processes.get_mut(&proc_info.pid) {
+            let reused = match self.processes.get_mut(&proc_info.pid) {
+                Some(entry)
+                    if entry.start_time == proc_info.start_time
+                        && &*entry.name == proc_info.name.as_str() =>
+                {
                     entry.cpu.push(cpu);
                     entry.mem_mb.push(mem_mb);
+                    entry.last_seen = tick;
+                    true
                 }
-            } else {
+                _ => false,
+            };
+
+            if !reused {
                 let mut cpu_series = SampleSeries::new(MAX_HISTORY_SAMPLES);
                 let mut mem_series = SampleSeries::new(MAX_HISTORY_SAMPLES);
                 cpu_series.push(cpu);
@@ -193,19 +242,46 @@ impl MetricsHistory {
                     proc_info.pid,
                     ProcessHistoryEntry {
                         start_time: proc_info.start_time,
-                        name: proc_info.name.clone(),
+                        name: proc_info.name.as_str().into(),
                         cpu: cpu_series,
                         mem_mb: mem_series,
+                        last_seen: tick,
                     },
                 );
             }
         }
-        self.processes.retain(|pid, _| active_pids.contains(pid));
+
+        self.processes.retain(|_, entry| entry.last_seen == tick);
     }
 
     pub fn sample_count(&self) -> usize {
         self.cpu_usage.len()
     }
+}
+
+fn select_tracked(list: &[ProcessInfo]) -> Option<Vec<bool>> {
+    let n = list.len();
+    if MAX_TRACKED_PROCESSES == 0 || n <= MAX_TRACKED_PROCESSES {
+        return None;
+    }
+
+    let mut keep = vec![false; n];
+    let mut idx: Vec<usize> = (0..n).collect();
+    let k = MAX_TRACKED_PROCESSES - 1;
+
+    idx.select_nth_unstable_by(k, |&a, &b| {
+        list[b].cpu_usage.total_cmp(&list[a].cpu_usage)
+    });
+    for &i in &idx[..=k] {
+        keep[i] = true;
+    }
+
+    idx.select_nth_unstable_by(k, |&a, &b| -> Ordering { list[b].memory.cmp(&list[a].memory) });
+    for &i in &idx[..=k] {
+        keep[i] = true;
+    }
+
+    Some(keep)
 }
 
 fn percent_u64(used: u64, total: u64) -> f64 {
@@ -224,7 +300,7 @@ mod tests {
         process::{ProcessInfo, ProcessListInfo},
     };
 
-    use super::{MAX_HISTORY_SAMPLES, MetricsHistory, SampleSeries};
+    use super::{MAX_HISTORY_SAMPLES, MAX_TRACKED_PROCESSES, MetricsHistory, SampleSeries};
 
     fn dummy_hw() -> HardwareInfo {
         HardwareInfo {
@@ -293,6 +369,30 @@ mod tests {
     }
 
     #[test]
+    fn ring_buffer_keeps_chronological_order() {
+        let mut series = SampleSeries::new(3);
+        for i in 1..=5 {
+            series.push(i as f64);
+        }
+        assert_eq!(series.as_u64_vec(), vec![3, 4, 5]);
+        assert_eq!(series.latest(), Some(5.0));
+
+        let mut buf = Vec::new();
+        series.fill_u64(&mut buf);
+        assert_eq!(buf, vec![3, 4, 5]);
+    }
+
+    #[test]
+    fn empty_series_is_safe() {
+        let series = SampleSeries::new(10);
+        assert_eq!(series.len(), 0);
+        assert!(series.as_chart_points().is_empty());
+        assert!(series.as_u64_vec().is_empty());
+        assert_eq!(series.latest(), None);
+        assert_eq!(series.max_value(), 0.0);
+    }
+
+    #[test]
     fn produces_sparkline_u64_values() {
         let mut series = SampleSeries::new(5);
         series.push(12.4);
@@ -309,7 +409,11 @@ mod tests {
             interfaces: Vec::new(),
         };
 
-        history.record_snapshot(&hw, &net, &dummy_procs(vec![(101, 500, "alpha", 10.0), (202, 600, "beta", 20.0)]));
+        history.record_snapshot(
+            &hw,
+            &net,
+            &dummy_procs(vec![(101, 500, "alpha", 10.0), (202, 600, "beta", 20.0)]),
+        );
         assert!(history.processes.contains_key(&101));
         assert!(history.processes.contains_key(&202));
 
@@ -326,25 +430,40 @@ mod tests {
             interfaces: Vec::new(),
         };
 
-        // Original process with PID 42
         history.record_snapshot(&hw, &net, &dummy_procs(vec![(42, 1000, "firefox", 80.0)]));
         history.record_snapshot(&hw, &net, &dummy_procs(vec![(42, 1000, "firefox", 70.0)]));
         assert_eq!(history.processes.get(&42).unwrap().cpu.len(), 2);
 
-        // OS reuses PID 42 with a new start_time
         history.record_snapshot(&hw, &net, &dummy_procs(vec![(42, 1200, "curl", 5.0)]));
         let entry = history.processes.get(&42).unwrap();
-        assert_eq!(entry.name, "curl");
+        assert_eq!(&*entry.name, "curl");
         assert_eq!(entry.start_time, 1200);
         assert_eq!(entry.cpu.len(), 1);
         assert_eq!(entry.cpu.latest(), Some(5.0));
 
-        // Same 1s start_time bucket but different executable name also resets
         history.record_snapshot(&hw, &net, &dummy_procs(vec![(42, 1200, "grep", 1.0)]));
         let entry2 = history.processes.get(&42).unwrap();
-        assert_eq!(entry2.name, "grep");
+        assert_eq!(&*entry2.name, "grep");
         assert_eq!(entry2.cpu.len(), 1);
         assert_eq!(entry2.cpu.latest(), Some(1.0));
+    }
+
+    #[test]
+    fn tracks_only_top_processes_plus_pinned() {
+        let mut history = MetricsHistory::new();
+        let hw = dummy_hw();
+        let net = NetworkInfo {
+            interfaces: Vec::new(),
+        };
+
+        let items: Vec<(u32, u64, &str, f32)> =
+            (0..100).map(|i| (i as u32, 1, "proc", i as f32)).collect();
+        history.set_pinned_pid(Some(0));
+        history.record_snapshot(&hw, &net, &dummy_procs(items));
+
+        assert!(history.processes.len() <= 2 * MAX_TRACKED_PROCESSES + 1);
+        assert!(history.processes.contains_key(&0));
+        assert!(history.processes.contains_key(&99));
     }
 
     #[test]
@@ -356,21 +475,17 @@ mod tests {
         };
         let procs = dummy_procs(vec![(1, 100, "init", 1.0)]);
 
-        // Invalid partial samples are never recorded
         assert!(!history.record_valid(&hw, false, &net, true, &procs, true));
         assert!(!history.record_valid(&hw, true, &net, false, &procs, true));
         assert!(!history.record_valid(&hw, true, &net, true, &procs, false));
         assert_eq!(history.sample_count(), 0);
 
-        // First fully valid sample is accepted
         assert!(history.record_valid(&hw, true, &net, true, &procs, true));
         assert_eq!(history.sample_count(), 1);
 
-        // Immediate consecutive call within MINIMUM_CPU_UPDATE_INTERVAL is rejected
         assert!(!history.record_valid(&hw, true, &net, true, &procs, true));
         assert_eq!(history.sample_count(), 1);
 
-        // Next valid sample after MINIMUM_CPU_UPDATE_INTERVAL is accepted
         std::thread::sleep(
             sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(30),
         );
