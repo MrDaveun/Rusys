@@ -1,6 +1,6 @@
 [package]
 name = "rusys"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "A Rust TUI tool to collect and monitor system, hardware, and network information"
 license = "MIT"
@@ -8,4 +8,11 @@ license = "MIT"
 [dependencies]
 crossterm = "0.29"
 ratatui = "0.30"
-sysinfo = "0.35"
+sysinfo = { version = "0.35", default-features = false, features = ["system", "disk", "network"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
