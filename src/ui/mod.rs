@@ -20,6 +20,8 @@ use crate::{
     system::{self, SystemInfo},
 };
 
+mod theme;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActivePanel {
     Processes,
@@ -46,6 +48,7 @@ pub struct AppData {
     net_collector: NetworkCollector,
     proc_collector: ProcessCollector,
     last_refresh_at: Instant,
+    cpu_spark_buf: Vec<u64>,
     pub system: SystemInfo,
     pub hardware: HardwareInfo,
     pub network: NetworkInfo,
@@ -79,6 +82,7 @@ impl AppData {
         let (processes, proc_cpu_updated) = proc_collector.collect_with_status(process_sort);
 
         let mut history = MetricsHistory::new();
+        history.set_pinned_pid(processes.processes.first().map(|p| p.pid));
         history.record_valid(
             &hardware,
             cpu_updated,
@@ -113,6 +117,7 @@ impl AppData {
             net_collector,
             proc_collector,
             last_refresh_at: Instant::now(),
+            cpu_spark_buf: Vec::with_capacity(MAX_HISTORY_SAMPLES),
             system,
             hardware,
             network,
@@ -139,6 +144,15 @@ impl AppData {
         self.filtered_processes().len()
     }
 
+    fn sync_pinned_pid(&mut self) {
+        let pinned = self.process_table_state.selected().and_then(|idx| {
+            filter_process(&self.processes.processes, &self.process_query)
+                .get(idx)
+                .map(|p| p.pid)
+        });
+        self.history.set_pinned_pid(pinned);
+    }
+
     fn clamp_all_tables(&mut self) {
         let visible_proc_count = self.filtered_process_count();
         clamp_table_state(&mut self.cpu_table_state, self.hardware.cpu.cores_usage.len());
@@ -148,7 +162,7 @@ impl AppData {
     }
 
     fn perform_full_refresh(&mut self) {
-        self.system = system::collect_info();
+        self.system.uptime = sysinfo::System::uptime();
         let (hardware, cpu_updated) = self.hw_collector.collect();
         let (network, net_valid) = self.net_collector.collect_with_status();
         let (processes, proc_cpu_updated) =
@@ -157,6 +171,7 @@ impl AppData {
         self.hardware = hardware;
         self.network = network;
         self.processes = processes;
+        self.sync_pinned_pid();
         self.history.record_valid(
             &self.hardware,
             cpu_updated,
@@ -185,7 +200,7 @@ impl AppData {
         }
 
         if self.is_paused {
-            self.system = system::collect_info();
+            self.system.uptime = sysinfo::System::uptime();
             self.hw_collector.refresh_memory_and_disks();
             self.hardware = self.hw_collector.snapshot();
             self.processes = self.proc_collector.collect_memory_only(self.process_sort);
@@ -372,7 +387,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
     render_header(frame, root[0], app);
 
     let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
-    let cpu_spark_data = app.history.cpu_usage.as_u64_vec();
+    app.history.cpu_usage.fill_u64(&mut app.cpu_spark_buf);
 
     if area.width >= 100 {
         let top_cols = Layout::horizontal([
@@ -387,7 +402,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
             frame,
             top_cols[1],
             &app.hardware,
-            &cpu_spark_data,
+            &app.cpu_spark_buf,
             app.active_panel == ActivePanel::Hardware,
         );
         render_cpu_cores(
@@ -439,7 +454,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
             frame,
             top_cols[1],
             &app.hardware,
-            &cpu_spark_data,
+            &app.cpu_spark_buf,
             app.active_panel == ActivePanel::Hardware,
         );
 
@@ -592,20 +607,7 @@ fn render_hardware(
     cpu_history: &[u64],
     is_active: bool,
 ) {
-    let title = if is_active {
-        " Hardware [Active] "
-    } else {
-        " Hardware "
-    };
-    let border_color = if is_active {
-        Color::Magenta
-    } else {
-        Color::DarkGray
-    };
-
-    let outer = Block::bordered()
-        .title(title)
-        .border_style(Style::default().fg(border_color));
+    let outer = theme::panel_block(" Hardware ", is_active, Color::Magenta);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -638,7 +640,7 @@ fn render_hardware(
         .gauge_style(
             Style::default()
                 .fg(usage_color(cpu_ratio))
-                .bg(Color::DarkGray),
+                .bg(theme::TRACK),
         )
         .ratio(cpu_ratio)
         .label(format!("{:.1}%", hw.cpu.usage_percent));
@@ -664,7 +666,7 @@ fn render_hardware(
         .gauge_style(
             Style::default()
                 .fg(usage_color(ram_ratio))
-                .bg(Color::DarkGray),
+                .bg(theme::TRACK),
         )
         .ratio(ram_ratio)
         .label(ram_label);
@@ -686,7 +688,7 @@ fn render_hardware(
         .gauge_style(
             Style::default()
                 .fg(usage_color(swap_ratio))
-                .bg(Color::DarkGray),
+                .bg(theme::TRACK),
         )
         .ratio(swap_ratio)
         .label(swap_label);
@@ -733,31 +735,11 @@ fn render_cpu_cores(
         Constraint::Percentage(28),
     ];
 
-    let title = if is_active {
-        " CPU Cores [Active] "
-    } else {
-        " CPU Cores "
-    };
-    let border_color = if is_active {
-        Color::Green
-    } else {
-        Color::DarkGray
-    };
-
     let table = Table::new(rows, widths)
         .header(header)
-        .block(
-            Block::bordered()
-                .title(title)
-                .border_style(Style::default().fg(border_color)),
-        )
-        .row_highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▶ ");
+        .block(theme::panel_block(" CPU Cores ", is_active, Color::Green))
+        .row_highlight_style(theme::selection_style(is_active))
+        .highlight_symbol(theme::selection_symbol(is_active));
 
     frame.render_stateful_widget(table, area, table_state);
 }
@@ -784,26 +766,19 @@ fn render_processes(
     } else {
         String::new()
     };
-    let active_label = if is_active { " [Active]" } else { "" };
     let title = format!(
-        " Processes ({}) [Sort: {}]{}{} ",
+        " Processes ({}) [Sort: {}]{} ",
         count_label,
         sort.label(),
-        filter_label,
-        active_label
+        filter_label
     );
 
-    let border_color = if is_filtering {
+    let accent = if is_filtering {
         Color::Yellow
-    } else if is_active {
-        Color::Cyan
     } else {
-        Color::DarkGray
+        Color::Cyan
     };
-
-    let outer = Block::bordered()
-        .title(title)
-        .border_style(Style::default().fg(border_color));
+    let outer = theme::panel_block(title, is_active || is_filtering, accent);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -817,7 +792,25 @@ fn render_processes(
         )
         .bottom_margin(1);
 
-    let rows: Vec<Row> = procs
+    let visible_rows = chunks[0].height.saturating_sub(2) as usize;
+    let total_rows = procs.len();
+    let selected = table_state.selected();
+    let mut offset = table_state.offset();
+    if total_rows <= visible_rows {
+        offset = 0;
+    } else {
+        if let Some(sel) = selected {
+            if sel < offset {
+                offset = sel;
+            } else if sel >= offset + visible_rows {
+                offset = sel + 1 - visible_rows;
+            }
+        }
+        offset = offset.min(total_rows - visible_rows);
+    }
+    let end = (offset + visible_rows).min(total_rows);
+
+    let rows: Vec<Row> = procs[offset..end]
         .iter()
         .map(|proc_item| {
             let cpu_ratio = (proc_item.cpu_usage as f64 / 100.0).clamp(0.0, 1.0);
@@ -842,15 +835,15 @@ fn render_processes(
 
     let table = Table::new(rows, widths)
         .header(header)
-        .row_highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▶ ");
+        .row_highlight_style(theme::selection_style(is_active))
+        .highlight_symbol(theme::selection_symbol(is_active));
 
-    frame.render_stateful_widget(table, chunks[0], table_state);
+    let view_selected = selected
+        .filter(|sel| *sel >= offset && *sel < end)
+        .map(|sel| sel - offset);
+    let mut view_state = TableState::default().with_selected(view_selected);
+    frame.render_stateful_widget(table, chunks[0], &mut view_state);
+    *table_state.offset_mut() = offset;
 
     let detail_line = if is_filtering {
         Line::from(vec![
@@ -863,7 +856,7 @@ fn render_processes(
             Span::styled(format!("{}_", query), Style::default().fg(Color::White)),
             Span::styled(
                 "  (Enter: apply | Esc: clear)",
-                Style::default().fg(Color::DarkGray),
+                theme::muted(),
             ),
         ])
     } else if let Some(selected) = table_state.selected().and_then(|idx| procs.get(idx)) {
@@ -941,31 +934,11 @@ fn render_disks(
         Constraint::Percentage(14),
     ];
 
-    let title = if is_active {
-        " Storage [Active] "
-    } else {
-        " Storage "
-    };
-    let border_color = if is_active {
-        Color::Yellow
-    } else {
-        Color::DarkGray
-    };
-
     let table = Table::new(rows, widths)
         .header(header)
-        .block(
-            Block::bordered()
-                .title(title)
-                .border_style(Style::default().fg(border_color)),
-        )
-        .row_highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▶ ");
+        .block(theme::panel_block(" Storage ", is_active, Color::Yellow))
+        .row_highlight_style(theme::selection_style(is_active))
+        .highlight_symbol(theme::selection_symbol(is_active));
 
     frame.render_stateful_widget(table, area, table_state);
 }
@@ -978,20 +951,7 @@ fn render_network(
     table_state: &mut TableState,
     is_active: bool,
 ) {
-    let title = if is_active {
-        " Network [Active] "
-    } else {
-        " Network "
-    };
-    let border_color = if is_active {
-        Color::Blue
-    } else {
-        Color::DarkGray
-    };
-
-    let outer = Block::bordered()
-        .title(title)
-        .border_style(Style::default().fg(border_color));
+    let outer = theme::panel_block(" Network ", is_active, Color::Blue);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -1029,13 +989,8 @@ fn render_network(
 
     let table = Table::new(rows, widths)
         .header(header)
-        .row_highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .fg(Color::White)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▶ ");
+        .row_highlight_style(theme::selection_style(is_active))
+        .highlight_symbol(theme::selection_symbol(is_active));
 
     frame.render_stateful_widget(table, chunks[0], table_state);
 
@@ -1555,7 +1510,7 @@ fn render_expanded_disks(frame: &mut Frame, area: Rect, app: &mut AppData) {
             .gauge_style(
                 Style::default()
                     .fg(usage_color(ratio))
-                    .bg(Color::DarkGray),
+                    .bg(theme::TRACK),
             )
             .ratio(ratio)
             .label(format!("{:.1}% used", ratio * 100.0));
@@ -1871,9 +1826,107 @@ fn format_uptime(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::{backend::TestBackend, widgets::TableState, Terminal};
+
     use super::{
-        format_bytes, format_speed, format_uptime, usage_bar, usage_ratio, ActivePanel, AppData,
+        format_bytes, format_speed, format_uptime, render_processes, usage_bar, usage_ratio,
+        ActivePanel, AppData, ProcessInfo, ProcessSort,
     };
+
+    #[test]
+    fn process_table_renders_only_the_visible_window() {
+        let procs: Vec<ProcessInfo> = (0..200u32)
+            .map(|i| ProcessInfo {
+                pid: 1000 + i,
+                start_time: 1,
+                name: format!("proc{}", i),
+                cpu_usage: 0.0,
+                memory: 1024,
+                virtual_memory: 2048,
+                status: "Run".to_string(),
+            })
+            .collect();
+        let refs: Vec<&ProcessInfo> = procs.iter().collect();
+
+        let mut state = TableState::default();
+        state.select(Some(150));
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal
+            .draw(|frame| {
+                render_processes(
+                    frame,
+                    frame.area(),
+                    &refs,
+                    200,
+                    ProcessSort::Pid,
+                    "",
+                    false,
+                    &mut state,
+                    true,
+                );
+            })
+            .unwrap();
+
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+
+        assert!(text.contains("1150"));
+        assert!(!text.contains("1010"));
+        assert!(state.offset() > 0);
+        assert_eq!(state.selected(), Some(150));
+    }
+
+    #[test]
+    fn active_panel_is_marked_in_the_title() {
+        let procs: Vec<ProcessInfo> = (0..3u32)
+            .map(|i| ProcessInfo {
+                pid: 1 + i,
+                start_time: 1,
+                name: format!("proc{}", i),
+                cpu_usage: 0.0,
+                memory: 1024,
+                virtual_memory: 2048,
+                status: "Run".to_string(),
+            })
+            .collect();
+        let refs: Vec<&ProcessInfo> = procs.iter().collect();
+
+        let render = |is_active: bool| -> String {
+            let mut state = TableState::default();
+            let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+            terminal
+                .draw(|frame| {
+                    render_processes(
+                        frame,
+                        frame.area(),
+                        &refs,
+                        3,
+                        ProcessSort::Pid,
+                        "",
+                        false,
+                        &mut state,
+                        is_active,
+                    );
+                })
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect()
+        };
+
+        assert!(render(true).contains("▶ Processes"));
+        assert!(!render(false).contains('▶'));
+    }
 
     #[test]
     fn formats_bytes_units() {
