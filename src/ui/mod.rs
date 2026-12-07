@@ -1385,7 +1385,7 @@ fn render_expanded_processes(frame: &mut Frame, area: Rect, app: &mut AppData) {
         app.history
             .processes
             .get(&p.pid)
-            .filter(|entry| entry.start_time == p.start_time && entry.name == p.name)
+            .filter(|entry| entry.start_time == p.start_time && &*entry.name == p.name.as_str())
     });
     let proc_cpu_pts = proc_entry
         .map(|entry| entry.cpu.as_chart_points())
