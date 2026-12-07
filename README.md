@@ -34,9 +34,11 @@
 **Rusys** inspects your local machine and renders live operating system, hardware, per-core CPU, memory/swap, storage, network, and process metrics inside an interactive terminal dashboard that refreshes every second.
 
 - **Real-time & Local-only**: All telemetry is read directly from your OS without logging, disk writes, or network transmission.
-- **60-Sample History & Expanded Sector Charts**: Keeps a bounded 60-sample rolling history (`src/history/mod.rs`), compact `Sparkline`s on the main dashboard, and full detailed `Chart` / `BarChart` screens when pressing `Enter` on any sector.
-- **Pause & Inspect**: Freeze live updates and history recording at any time with `Space` without interrupting navigation or filtering.
-- **Responsive TUI**: Automatically adapts layout between wide and compact terminal windows.
+- **60-Sample History & Expanded Sector Charts**: Keeps bounded 60-sample `f32` ring buffers (`src/history/mod.rs`) tracking global metrics, active interfaces, the top 30 CPU and top 30 RAM processes, plus the currently selected (pinned) PID—with compact `Sparkline`s on the main dashboard and detailed `Chart` / `BarChart` screens when pressing `Enter`.
+- **Accurate, Spike-Free Sampling**: Respects `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`, debounces manual refreshes, skips partial/duplicate history entries, and resets collector baselines when resuming from pause (`Space`).
+- **Pause & Inspect**: Freeze live updates and history recording at any time with `Space` without interrupting navigation, sorting, or filtering.
+- **Adaptive Terminal Theme & Focus**: Uses terminal-native ANSI colors and modifiers (`src/ui/theme.rs`)—thick accented borders with a reversed `▶` title on the active panel, dimmed inactive borders, and distinct active (`▶`) vs. inactive (`•`) row markers—so it stays readable on both dark and light terminal themes.
+- **Lightweight & Responsive**: Automatically adapts layout between wide and compact terminal windows, renders only the visible slice of the process table, reuses sparkline buffers, and compiles with minimal `sysinfo` features.
 
 ## Collected Information & Usage
 
@@ -44,11 +46,11 @@ All metrics are read locally in real time and used **exclusively for on-screen d
 
 | Module | Collected Metrics | How It Is Used |
 | :--- | :--- | :--- |
-| **System** (`src/system/mod.rs`) | OS name, CPU architecture, OS family, hostname, OS version, kernel version, distribution ID, and system uptime | Shown in the top status bar (hostname and OS) and the **System** panel with human-readable uptime formatting |
+| **System** (`src/system/mod.rs`) | OS name, CPU architecture, OS family, hostname, OS version, kernel version, distribution ID, and system uptime | Shown in the top status bar (hostname and OS) and the **System** panel; static metadata is collected once at startup while uptime refreshes live |
 | **Hardware** (`src/hardware/mod.rs`) | CPU brand/model, vendor ID, clock frequency (MHz), logical core count, global & per-core CPU usage (%) and frequency, total/used/available RAM, total/used/free Swap memory, and mounted disk/storage volumes | Shown in the **Hardware** panel (CPU, RAM, Swap gauges + compact CPU Sparkline), the **CPU Cores** table, and the **Storage** table, each with expanded `Enter` charts |
-| **Processes** (`src/process/mod.rs`) | Running process PID, name, CPU usage (%), resident memory, virtual memory, and execution state | Shown in the scrollable **Processes** table with case-insensitive filtering (`/`), live sorting (`s`), and expanded Top CPU / per-PID history charts |
-| **Network** (`src/network/mod.rs`) | Network interface names, MAC addresses, IPv4/IPv6 addresses, MTU, live download/upload speeds, cumulative & delta RX/TX bytes, packet counts, and error counters | Shown in the scrollable **Network** table with a compact RX Sparkline, selected interface details, and an expanded Down/Up throughput chart |
-| **History** (`src/history/mod.rs`) | Bounded 60-sample rolling buffers for CPU, per-core load, RAM%, Swap%, interface Down/Up speeds, and per-PID CPU/RAM | Powers compact main-panel Sparklines and detailed time-series charts rendered exclusively inside the expanded sector view |
+| **Processes** (`src/process/mod.rs`) | Running process PID, start time, name, CPU usage (%), resident memory, virtual memory, and execution state (excluding sub-tasks) | Shown in the windowed, scrollable **Processes** table with zero-allocation ASCII case-insensitive filtering (plus Unicode fallback) (`/`), unstable sorting (`s`), cached CPU% across sub-interval reads, and expanded Top CPU / per-PID history charts |
+| **Network** (`src/network/mod.rs`) | Network interface names, MAC addresses, IPv4/IPv6 addresses, MTU, live download/upload speeds (from cumulative counter deltas over real elapsed time), total & delta RX/TX bytes, packet counts, and error counters | Shown in the scrollable **Network** table with a compact RX Sparkline, selected interface details, and an expanded Down/Up throughput chart |
+| **History** (`src/history/mod.rs`) | Bounded 60-sample `f32` ring buffers for CPU, per-core load, RAM%, Swap%, active interface Down/Up speeds, and per-PID CPU/RAM (top 30 CPU + top 30 RAM + pinned selection) | Powers compact main-panel Sparklines and detailed time-series charts inside expanded views; prunes exited PIDs/interfaces and resets history on PID reuse (`start_time` / `name` change) |
 
 ## Controls
 
@@ -56,8 +58,8 @@ All metrics are read locally in real time and used **exclusively for on-screen d
 | :--- | :--- |
 | **`q` / `Esc`** | Return from expanded chart view, clear active process filter, or quit the application |
 | **`Enter`** | Open or close the expanded detailed chart view for the active sector |
-| **`Space`** | Pause or resume automatic 1-second updates and history sampling |
-| **`r`** | Trigger an immediate manual refresh |
+| **`Space`** | Pause or resume automatic 1-second updates and history sampling (resets baselines on resume to avoid spikes) |
+| **`r`** | Trigger a manual refresh (debounced to the minimum CPU interval; refreshes memory/disks only while paused) |
 | **`/`** | Start real-time case-insensitive process filtering (`Enter` to apply, `Esc` to clear) |
 | **`s`** | Cycle process list sorting (`CPU%` → `MEM` → `PID`) |
 | **`Tab`** | Switch active sector between **Processes**, **CPU Cores**, **Storage**, **Network**, and **Hardware** |
@@ -73,23 +75,24 @@ Rusys/
 │       └── release.yml     # Multi-platform release executable packaging
 ├── assets/
 │   └── rusys-logo.webp     # Animated Rusys logo for documentation
-├── Cargo.toml
+├── Cargo.toml              # Minimal sysinfo features and size-optimized release profile
 ├── LICENSE
 ├── README.md
 └── src/
     ├── main.rs             # Terminal initialization, 1s refresh loop, pause & key handling
     ├── ui/
-    │   └── mod.rs          # Ratatui dashboard, compact sparklines, expanded sector charts, and tests
+    │   ├── mod.rs          # Ratatui dashboard, windowed process table, sparklines, expanded charts, and tests
+    │   └── theme.rs        # Adaptive ANSI focus borders, selection styles, muted modifier, and unit tests
     ├── history/
-    │   └── mod.rs          # Bounded 60-sample rolling history buffers and unit tests
+    │   └── mod.rs          # 60-sample f32 ring buffers, top-30 + pinned PID tracking, and unit tests
     ├── system/
     │   └── mod.rs          # OS and host metadata collection and unit tests
     ├── hardware/
     │   └── mod.rs          # Persistent global/per-core CPU, RAM, Swap, and disk collection
     ├── process/
-    │   └── mod.rs          # Persistent process monitor (PID, CPU%, memory, state, sorting, filtering)
+    │   └── mod.rs          # Selective process collector (CPU cache, ASCII/Unicode filtering, sorting, tests)
     └── network/
-        └── mod.rs          # Persistent network collector (IPs, MTU, speeds, totals, packets, errors)
+        └── mod.rs          # Persistent network collector (IPs, MTU, delta speeds, totals, packets, errors)
 ```
 
 ## Releases
@@ -117,7 +120,7 @@ cargo run
 cargo check --all-targets
 cargo test
 
-# Build an optimized release binary
+# Build a compact, stripped release binary (opt-level = "s", LTO, panic = "abort")
 cargo build --release
 ```
 
