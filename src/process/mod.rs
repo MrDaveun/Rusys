@@ -1,4 +1,7 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -43,81 +46,97 @@ pub struct ProcessListInfo {
     pub processes: Vec<ProcessInfo>,
 }
 
+#[derive(Clone, Copy)]
+struct CachedCpu {
+    start_time: u64,
+    name_hash: u64,
+    cpu: f32,
+}
+
 pub struct ProcessCollector {
     sys: System,
     last_cpu_refresh: Instant,
-    cached_cpu: HashMap<u32, (u64, String, f32)>,
+    cached_cpu: HashMap<u32, CachedCpu>,
 }
 
 impl ProcessCollector {
     pub fn new() -> Self {
-        let mut sys = System::new();
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .with_cpu()
-                .with_memory()
-                .without_tasks(),
-        );
-
-        let cached_cpu = build_cpu_cache(&sys);
-
-        Self {
-            sys,
+        let mut collector = Self {
+            sys: System::new(),
             last_cpu_refresh: Instant::now(),
-            cached_cpu,
-        }
+            cached_cpu: HashMap::new(),
+        };
+        collector.refresh(true);
+        fill_cpu_cache(&mut collector.cached_cpu, &collector.sys);
+        collector
     }
 
     pub fn reset_baseline(&mut self) {
-        self.sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .with_cpu()
-                .with_memory()
-                .without_tasks(),
-        );
+        self.refresh(true);
         self.last_cpu_refresh = Instant::now();
-        self.cached_cpu = build_cpu_cache(&self.sys);
+        fill_cpu_cache(&mut self.cached_cpu, &self.sys);
     }
 
     pub fn collect_memory_only(&mut self, sort: ProcessSort) -> ProcessListInfo {
+        self.refresh(false);
+        self.build_list(sort, false)
+    }
+
+    pub fn collect_with_status(&mut self, sort: ProcessSort) -> (ProcessListInfo, bool) {
+        if self.last_cpu_refresh.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
+            return (self.collect_memory_only(sort), false);
+        }
+
+        self.refresh(true);
+        self.last_cpu_refresh = Instant::now();
+        fill_cpu_cache(&mut self.cached_cpu, &self.sys);
+
+        (self.build_list(sort, true), true)
+    }
+
+    #[allow(dead_code)]
+    pub fn collect(&mut self, sort: ProcessSort) -> ProcessListInfo {
+        self.collect_with_status(sort).0
+    }
+
+    fn refresh(&mut self, with_cpu: bool) {
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing()
-                .with_memory()
-                .without_tasks(),
+            refresh_kind(with_cpu),
         );
+    }
 
-        let mut processes: Vec<ProcessInfo> = self
-            .sys
-            .processes()
-            .iter()
-            .map(|(pid, proc_data)| {
-                let raw_pid = pid.as_u32();
-                let start_time = proc_data.start_time();
-                let name = proc_data.name().to_string_lossy().into_owned();
-                let cpu_usage = self
-                    .cached_cpu
+    fn build_list(&self, sort: ProcessSort, fresh_cpu: bool) -> ProcessListInfo {
+        let procs = self.sys.processes();
+        let mut processes: Vec<ProcessInfo> = Vec::with_capacity(procs.len());
+
+        for (pid, proc_data) in procs {
+            let raw_pid = pid.as_u32();
+            let start_time = proc_data.start_time();
+
+            let cpu_usage = if fresh_cpu {
+                proc_data.cpu_usage().max(0.0)
+            } else {
+                self.cached_cpu
                     .get(&raw_pid)
-                    .filter(|(st, cached_name, _)| *st == start_time && *cached_name == name)
-                    .map(|(_, _, cpu)| *cpu)
-                    .unwrap_or(0.0);
+                    .filter(|cached| {
+                        cached.start_time == start_time
+                            && cached.name_hash == hash_name(proc_data.name())
+                    })
+                    .map_or(0.0, |cached| cached.cpu)
+            };
 
-                ProcessInfo {
-                    pid: raw_pid,
-                    start_time,
-                    name,
-                    cpu_usage,
-                    memory: proc_data.memory(),
-                    virtual_memory: proc_data.virtual_memory(),
-                    status: format!("{:?}", proc_data.status()),
-                }
-            })
-            .collect();
+            processes.push(ProcessInfo {
+                pid: raw_pid,
+                start_time,
+                name: proc_data.name().to_string_lossy().into_owned(),
+                cpu_usage,
+                memory: proc_data.memory(),
+                virtual_memory: proc_data.virtual_memory(),
+                status: format!("{:?}", proc_data.status()),
+            });
+        }
 
         sort_processes(&mut processes, sort);
 
@@ -126,86 +145,52 @@ impl ProcessCollector {
             processes,
         }
     }
+}
 
-    pub fn collect_with_status(&mut self, sort: ProcessSort) -> (ProcessListInfo, bool) {
-        if self.last_cpu_refresh.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
-            return (self.collect_memory_only(sort), false);
-        }
-
-        self.sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .with_cpu()
-                .with_memory()
-                .without_tasks(),
-        );
-        self.last_cpu_refresh = Instant::now();
-        self.cached_cpu = build_cpu_cache(&self.sys);
-
-        let mut processes: Vec<ProcessInfo> = self
-            .sys
-            .processes()
-            .iter()
-            .map(|(pid, proc_data)| ProcessInfo {
-                pid: pid.as_u32(),
-                start_time: proc_data.start_time(),
-                name: proc_data.name().to_string_lossy().into_owned(),
-                cpu_usage: proc_data.cpu_usage().max(0.0),
-                memory: proc_data.memory(),
-                virtual_memory: proc_data.virtual_memory(),
-                status: format!("{:?}", proc_data.status()),
-            })
-            .collect();
-
-        sort_processes(&mut processes, sort);
-
-        (
-            ProcessListInfo {
-                total_count: processes.len(),
-                processes,
-            },
-            true,
-        )
-    }
-
-    #[allow(dead_code)]
-    pub fn collect(&mut self, sort: ProcessSort) -> ProcessListInfo {
-        self.collect_with_status(sort).0
+fn refresh_kind(with_cpu: bool) -> ProcessRefreshKind {
+    let kind = ProcessRefreshKind::nothing().with_memory().without_tasks();
+    if with_cpu {
+        kind.with_cpu()
+    } else {
+        kind
     }
 }
 
-fn build_cpu_cache(sys: &System) -> HashMap<u32, (u64, String, f32)> {
-    sys.processes()
-        .iter()
-        .map(|(pid, proc_data)| {
-            (
-                pid.as_u32(),
-                (
-                    proc_data.start_time(),
-                    proc_data.name().to_string_lossy().into_owned(),
-                    proc_data.cpu_usage().max(0.0),
-                ),
-            )
-        })
-        .collect()
+fn hash_name(name: &OsStr) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn fill_cpu_cache(cache: &mut HashMap<u32, CachedCpu>, sys: &System) {
+    cache.clear();
+    cache.extend(sys.processes().iter().map(|(pid, proc_data)| {
+        (
+            pid.as_u32(),
+            CachedCpu {
+                start_time: proc_data.start_time(),
+                name_hash: hash_name(proc_data.name()),
+                cpu: proc_data.cpu_usage().max(0.0),
+            },
+        )
+    }));
 }
 
 pub fn sort_processes(processes: &mut [ProcessInfo], sort: ProcessSort) {
     match sort {
-        ProcessSort::Cpu => processes.sort_by(|a, b| {
+        ProcessSort::Cpu => processes.sort_unstable_by(|a, b| {
             b.cpu_usage
                 .total_cmp(&a.cpu_usage)
                 .then_with(|| b.memory.cmp(&a.memory))
                 .then_with(|| a.pid.cmp(&b.pid))
         }),
-        ProcessSort::Memory => processes.sort_by(|a, b| {
+        ProcessSort::Memory => processes.sort_unstable_by(|a, b| {
             b.memory
                 .cmp(&a.memory)
                 .then_with(|| b.cpu_usage.total_cmp(&a.cpu_usage))
                 .then_with(|| a.pid.cmp(&b.pid))
         }),
-        ProcessSort::Pid => processes.sort_by(|a, b| a.pid.cmp(&b.pid)),
+        ProcessSort::Pid => processes.sort_unstable_by_key(|p| p.pid),
     }
 }
 
@@ -213,12 +198,29 @@ pub fn filter_process<'a>(
     processes: &'a [ProcessInfo],
     query: &str,
 ) -> Vec<&'a ProcessInfo> {
-    let query = query.to_lowercase();
+    if query.is_empty() {
+        return processes.iter().collect();
+    }
 
-    processes
-        .iter()
-        .filter(|process| process.name.to_lowercase().contains(&query))
-        .collect()
+    if query.is_ascii() {
+        let needle = query.as_bytes();
+        processes
+            .iter()
+            .filter(|process| contains_ignore_ascii_case(process.name.as_bytes(), needle))
+            .collect()
+    } else {
+        let query = query.to_lowercase();
+        processes
+            .iter()
+            .filter(|process| process.name.to_lowercase().contains(&query))
+            .collect()
+    }
+}
+
+fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 #[cfg(test)]
@@ -317,6 +319,42 @@ mod tests {
         ];
 
         let result = filter_process(&processes, "FIREFOX");
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].pid, 10);
+    }
+
+    #[test]
+    fn filters_processes_by_substring() {
+        let processes = vec![
+            make_proc(10, "firefox-bin", 5.0, 300),
+            make_proc(20, "chrome", 10.0, 500),
+        ];
+
+        let result = filter_process(&processes, "fox-b");
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].pid, 10);
+    }
+
+    #[test]
+    fn empty_query_returns_all_processes() {
+        let processes = vec![
+            make_proc(10, "firefox", 5.0, 300),
+            make_proc(20, "chrome", 10.0, 500),
+        ];
+
+        assert_eq!(filter_process(&processes, "").len(), 2);
+    }
+
+    #[test]
+    fn filters_non_ascii_queries() {
+        let processes = vec![
+            make_proc(10, "Ação", 5.0, 300),
+            make_proc(20, "chrome", 10.0, 500),
+        ];
+
+        let result = filter_process(&processes, "AÇÃO");
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].pid, 10);
