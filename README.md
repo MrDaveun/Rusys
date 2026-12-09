@@ -19,6 +19,7 @@
 
   <p>
     <a href="#overview">Overview</a> •
+    <a href="#screenshots">Screenshots</a> •
     <a href="#collected-information--usage">Metrics</a> •
     <a href="#controls">Controls</a> •
     <a href="#project-structure">Structure</a> •
@@ -33,12 +34,19 @@
 
 **Rusys** inspects your local machine and renders live operating system, hardware, per-core CPU, memory/swap, storage, network, and process metrics inside an interactive terminal dashboard that refreshes every second.
 
+- **Ultra-Low Memory Footprint:** Typically uses **~1.5–4.5 MB RSS** (~2.5 MB private memory) and ~1% CPU—less than half the RAM of `btop`—even with 1,000+ active processes and 60-sample history buffers enabled.
 - **Real-time & Local-only**: All telemetry is read directly from your OS without logging, disk writes, or network transmission.
 - **60-Sample History & Expanded Sector Charts**: Keeps bounded 60-sample `f32` ring buffers (`src/history/mod.rs`) tracking global metrics, active interfaces, the top 30 CPU and top 30 RAM processes, plus the currently selected (pinned) PID—with compact `Sparkline`s on the main dashboard and detailed `Chart` / `BarChart` screens when pressing `Enter`.
 - **Accurate, Spike-Free Sampling**: Respects `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`, debounces manual refreshes, skips partial/duplicate history entries, and resets collector baselines when resuming from pause (`Space`).
 - **Pause & Inspect**: Freeze live updates and history recording at any time with `Space` without interrupting navigation, sorting, or filtering.
 - **Adaptive Terminal Theme & Focus**: Uses terminal-native ANSI colors and modifiers (`src/ui/theme.rs`)—thick accented borders with a reversed `▶` title on the active panel, dimmed inactive borders, and distinct active (`▶`) vs. inactive (`•`) row markers—so it stays readable on both dark and light terminal themes.
 - **Lightweight & Responsive**: Automatically adapts layout between wide and compact terminal windows, renders only the visible slice of the process table, reuses sparkline buffers, and compiles with minimal `sysinfo` features.
+
+## Screenshots
+
+| Pure Black Terminal (1,017 processes, 3.33 MB RSS) | Translucent Desktop Terminal (4.49 MB vs. `btop` 9.67 MB) |
+| :---: | :---: |
+| <img src="assets/rusys-dashboard-dark.jpg" alt="Rusys running on a pure black terminal monitoring 1,017 processes at 3.33 MB RSS" /> | <img src="assets/rusys-dashboard-desktop.jpg" alt="Rusys running on Fedora Konsole alongside btop" /> |
 
 ## Collected Information & Usage
 
@@ -74,7 +82,9 @@ Rusys/
 │       ├── ci.yml          # Cross-platform check, test, and build workflow
 │       └── release.yml     # Multi-platform release executable packaging
 ├── assets/
-│   └── rusys-logo.webp     # Animated Rusys logo for documentation
+│   ├── rusys-dashboard-dark.jpg     # Pure black terminal screenshot (1,017 processes)
+│   ├── rusys-dashboard-desktop.jpg  # Translucent desktop terminal screenshot
+│   └── rusys-logo.webp              # Animated Rusys logo for documentation
 ├── Cargo.toml              # Minimal sysinfo features and size-optimized release profile
 ├── LICENSE
 ├── README.md
