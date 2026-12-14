@@ -773,14 +773,46 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
         "off".to_string()
     };
 
-    let mut spans = vec![
-        Span::styled(
-            " RUSYS ",
+    let mut spans = vec![Span::styled(
+        " RUSYS ",
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    )];
+
+    if app.is_editing_layout {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            " EDIT LAYOUT ",
             Style::default()
                 .fg(Color::Black)
-                .bg(Color::Cyan)
+                .bg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
-        ),
+        ));
+    } else if let Some(panel) = app.expanded_panel {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            format!(" VIEW: {} ", panel.label()),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    if app.is_paused {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(
+            " PAUSED ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    spans.extend([
         Span::raw("  Host: "),
         Span::styled(
             hostname,
@@ -804,38 +836,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
             app.processes.total_count.to_string(),
             Style::default().fg(Color::White),
         ),
-    ];
-
-    if app.is_editing_layout {
-        spans.push(Span::raw("  |  "));
-        spans.push(Span::styled(
-            " EDIT LAYOUT ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ));
-    } else if let Some(panel) = app.expanded_panel {
-        spans.push(Span::raw("  |  "));
-        spans.push(Span::styled(
-            format!(" VIEW: {} ", panel.label()),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Blue)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
-
-    if app.is_paused {
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(
-            " PAUSED ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
+    ]);
 
     let header = Paragraph::new(Line::from(spans)).block(Block::bordered());
     frame.render_widget(header, area);
