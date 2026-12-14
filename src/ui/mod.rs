@@ -553,7 +553,6 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
     let body_area = root[1];
     app.history.cpu_usage.fill_u64(&mut app.cpu_spark_buf);
 
-    let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
     let top_vis = app.layout.visible_in(LayoutZone::TopRow);
     let left_vis = app.layout.visible_in(LayoutZone::BottomLeft);
     let right_vis = app.layout.visible_in(LayoutZone::BottomRight);
@@ -587,7 +586,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
             };
             let cols = Layout::horizontal(constraints).split(top_rect);
             for (slot, &panel_id) in cols.iter().zip(&top_vis) {
-                render_panel_by_id(frame, *slot, panel_id, app, &filtered_procs);
+                render_panel_by_id(frame, *slot, panel_id, app);
             }
         }
 
@@ -605,10 +604,10 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
             };
 
             if let Some(left_rect) = left_area {
-                render_zone_stack(frame, left_rect, &left_vis, app, &filtered_procs);
+                render_zone_stack(frame, left_rect, &left_vis, app);
             }
             if let Some(right_rect) = right_area {
-                render_zone_stack(frame, right_rect, &right_vis, app, &filtered_procs);
+                render_zone_stack(frame, right_rect, &right_vis, app);
             }
         }
     } else {
@@ -617,7 +616,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
             let constraints = vec![Constraint::Ratio(1, ordered.len() as u32); ordered.len()];
             let stack = Layout::vertical(constraints).split(body_area);
             for (slot, &panel_id) in stack.iter().zip(&ordered) {
-                render_panel_by_id(frame, *slot, panel_id, app, &filtered_procs);
+                render_panel_by_id(frame, *slot, panel_id, app);
             }
         }
     }
@@ -630,13 +629,7 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
     }
 }
 
-fn render_zone_stack(
-    frame: &mut Frame,
-    area: Rect,
-    panels: &[PanelId],
-    app: &mut AppData,
-    filtered_procs: &[&ProcessInfo],
-) {
+fn render_zone_stack(frame: &mut Frame, area: Rect, panels: &[PanelId], app: &mut AppData) {
     if panels.is_empty() {
         return;
     }
@@ -647,17 +640,11 @@ fn render_zone_stack(
     };
     let stack = Layout::vertical(constraints).split(area);
     for (slot, &panel_id) in stack.iter().zip(panels) {
-        render_panel_by_id(frame, *slot, panel_id, app, filtered_procs);
+        render_panel_by_id(frame, *slot, panel_id, app);
     }
 }
 
-fn render_panel_by_id(
-    frame: &mut Frame,
-    area: Rect,
-    panel_id: PanelId,
-    app: &mut AppData,
-    filtered_procs: &[&ProcessInfo],
-) {
+fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mut AppData) {
     let is_active =
         !app.is_editing_layout && ActivePanel::from_panel_id(panel_id) == Some(app.active_panel);
     let is_edit_selected = app.is_editing_layout && app.edit_target == panel_id;
@@ -686,18 +673,21 @@ fn render_panel_by_id(
             is_active,
             is_edit_selected,
         ),
-        PanelId::Processes => render_processes(
-            frame,
-            area,
-            filtered_procs,
-            app.processes.total_count,
-            app.process_sort,
-            &app.process_query,
-            app.is_filtering_processes,
-            &mut app.process_table_state,
-            is_active,
-            is_edit_selected,
-        ),
+        PanelId::Processes => {
+            let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
+            render_processes(
+                frame,
+                area,
+                &filtered_procs,
+                app.processes.total_count,
+                app.process_sort,
+                &app.process_query,
+                app.is_filtering_processes,
+                &mut app.process_table_state,
+                is_active,
+                is_edit_selected,
+            );
+        }
         PanelId::Disks => render_disks(
             frame,
             area,
