@@ -1,3 +1,4 @@
+mod config;
 mod hardware;
 mod history;
 mod network;
@@ -7,6 +8,7 @@ mod ui;
 
 use std::time::{Duration, Instant};
 
+use config::MoveDir;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ui::AppData;
 
@@ -33,6 +35,37 @@ fn main() -> std::io::Result<()> {
                                 KeyCode::Char(c) => app.push_filter_char(c),
                                 _ => {}
                             }
+                        } else if app.is_editing_layout {
+                            match key.code {
+                                KeyCode::Char('e')
+                                | KeyCode::Char('q')
+                                | KeyCode::Esc
+                                | KeyCode::Enter => app.exit_edit_mode(),
+                                KeyCode::Tab => app.edit_select_next(),
+                                KeyCode::BackTab => app.edit_select_prev(),
+                                KeyCode::Char(c @ '1'..='6') => {
+                                    app.edit_select_number((c as u8 - b'0') as usize);
+                                }
+                                KeyCode::Char(' ') | KeyCode::Char('v') => {
+                                    app.edit_toggle_visibility();
+                                }
+                                KeyCode::Left | KeyCode::Char('h') => {
+                                    app.edit_move(MoveDir::Left);
+                                }
+                                KeyCode::Right | KeyCode::Char('l') => {
+                                    app.edit_move(MoveDir::Right);
+                                }
+                                KeyCode::Up | KeyCode::Char('k') => {
+                                    app.edit_move(MoveDir::Up);
+                                }
+                                KeyCode::Down | KeyCode::Char('j') => {
+                                    app.edit_move(MoveDir::Down);
+                                }
+                                KeyCode::Char('0') | KeyCode::Backspace => {
+                                    app.edit_reset_layout();
+                                }
+                                _ => {}
+                            }
                         } else {
                             match key.code {
                                 KeyCode::Char('q') => break,
@@ -46,6 +79,7 @@ fn main() -> std::io::Result<()> {
                                     }
                                 }
                                 KeyCode::Enter => app.toggle_expanded(),
+                                KeyCode::Char('e') => app.toggle_edit_mode(),
                                 KeyCode::Char(' ') => {
                                     app.toggle_pause();
                                     last_tick = Instant::now();

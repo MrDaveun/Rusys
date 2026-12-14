@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ratatui::{
@@ -6,13 +7,14 @@ use ratatui::{
     symbols,
     text::{Line, Span},
     widgets::{
-        Axis, Bar, BarChart, Block, Cell, Chart, Dataset, Gauge, GraphType, LegendPosition,
-        Paragraph, RenderDirection, Row, Sparkline, Table, TableState,
+        Axis, Bar, BarChart, Block, BorderType, Cell, Chart, Dataset, Gauge, GraphType,
+        LegendPosition, Paragraph, RenderDirection, Row, Sparkline, Table, TableState,
     },
     Frame,
 };
 
 use crate::{
+    config::{self, DashboardLayout, LayoutZone, MoveDir, PanelId},
     hardware::{HardwareCollector, HardwareInfo},
     history::{MetricsHistory, MAX_HISTORY_SAMPLES},
     network::{NetworkCollector, NetworkInfo},
@@ -32,6 +34,14 @@ pub enum ActivePanel {
 }
 
 impl ActivePanel {
+    const CYCLE_ORDER: [ActivePanel; 5] = [
+        Self::Processes,
+        Self::CpuCores,
+        Self::Disks,
+        Self::Network,
+        Self::Hardware,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             Self::Processes => "Processes",
@@ -39,6 +49,27 @@ impl ActivePanel {
             Self::Disks => "Storage",
             Self::Network => "Network",
             Self::Hardware => "Hardware",
+        }
+    }
+
+    fn panel_id(self) -> PanelId {
+        match self {
+            Self::Processes => PanelId::Processes,
+            Self::CpuCores => PanelId::CpuCores,
+            Self::Disks => PanelId::Disks,
+            Self::Network => PanelId::Network,
+            Self::Hardware => PanelId::Hardware,
+        }
+    }
+
+    fn from_panel_id(panel: PanelId) -> Option<Self> {
+        match panel {
+            PanelId::Processes => Some(Self::Processes),
+            PanelId::CpuCores => Some(Self::CpuCores),
+            PanelId::Disks => Some(Self::Disks),
+            PanelId::Network => Some(Self::Network),
+            PanelId::Hardware => Some(Self::Hardware),
+            PanelId::System => None,
         }
     }
 }
@@ -64,10 +95,27 @@ pub struct AppData {
     pub network_table_state: TableState,
     pub active_panel: ActivePanel,
     pub expanded_panel: Option<ActivePanel>,
+    pub layout: DashboardLayout,
+    pub config_path: Option<PathBuf>,
+    pub config_path_display: String,
+    pub is_editing_layout: bool,
+    pub edit_target: PanelId,
+    pub edit_status: String,
 }
 
 impl AppData {
     pub fn new() -> Self {
+        let config_path = config::default_config_path();
+        let (layout, edit_status) = config::load_or_default(config_path.as_deref());
+        Self::with_layout(layout, config_path, edit_status)
+    }
+
+    pub fn with_layout(
+        mut layout: DashboardLayout,
+        config_path: Option<PathBuf>,
+        edit_status: String,
+    ) -> Self {
+        layout.normalize();
         let mut hw_collector = HardwareCollector::new_deferred();
         let mut net_collector = NetworkCollector::new();
         let mut proc_collector = ProcessCollector::new();
@@ -112,7 +160,9 @@ impl AppData {
             network_table_state.select(Some(0));
         }
 
-        Self {
+        let config_path_display = config::display_config_path(config_path.as_deref());
+
+        let mut app = Self {
             hw_collector,
             net_collector,
             proc_collector,
@@ -133,7 +183,15 @@ impl AppData {
             network_table_state,
             active_panel: ActivePanel::Processes,
             expanded_panel: None,
-        }
+            layout,
+            config_path,
+            config_path_display,
+            is_editing_layout: false,
+            edit_target: PanelId::Processes,
+            edit_status,
+        };
+        app.ensure_valid_active_panel();
+        app
     }
 
     pub fn filtered_processes(&self) -> Vec<&ProcessInfo> {
@@ -226,13 +284,100 @@ impl AppData {
     pub fn toggle_expanded(&mut self) {
         if self.expanded_panel.is_some() {
             self.expanded_panel = None;
-        } else {
+        } else if self.layout.is_visible(self.active_panel.panel_id()) {
             self.expanded_panel = Some(self.active_panel);
         }
     }
 
     pub fn close_expanded(&mut self) {
         self.expanded_panel = None;
+    }
+
+    pub fn toggle_edit_mode(&mut self) {
+        if self.is_editing_layout {
+            self.exit_edit_mode();
+        } else {
+            self.expanded_panel = None;
+            self.is_filtering_processes = false;
+            self.is_editing_layout = true;
+            self.edit_target = self.active_panel.panel_id();
+        }
+    }
+
+    pub fn exit_edit_mode(&mut self) {
+        self.is_editing_layout = false;
+        self.ensure_valid_active_panel();
+    }
+
+    pub fn edit_select_next(&mut self) {
+        let idx = self.edit_target.index();
+        self.edit_target = PanelId::ALL[(idx + 1) % PanelId::ALL.len()];
+    }
+
+    pub fn edit_select_prev(&mut self) {
+        let idx = self.edit_target.index();
+        let prev = if idx == 0 { PanelId::ALL.len() - 1 } else { idx - 1 };
+        self.edit_target = PanelId::ALL[prev];
+    }
+
+    pub fn edit_select_number(&mut self, num: usize) {
+        if let Some(panel) = PanelId::from_number(num) {
+            self.edit_target = panel;
+        }
+    }
+
+    pub fn edit_toggle_visibility(&mut self) {
+        match self.layout.toggle_visible(self.edit_target) {
+            Ok(now_visible) => {
+                let verb = if now_visible { "Shown" } else { "Hidden" };
+                self.persist_layout(&format!("{} {} — saved", verb, self.edit_target.label()));
+                self.ensure_valid_active_panel();
+            }
+            Err(msg) => {
+                self.edit_status = msg.to_string();
+            }
+        }
+    }
+
+    pub fn edit_move(&mut self, dir: MoveDir) {
+        match self.layout.move_panel(self.edit_target, dir) {
+            Ok(true) => {
+                self.persist_layout(&format!("Moved {} — saved", self.edit_target.label()));
+            }
+            Ok(false) => {
+                self.edit_status = "Already at edge of layout".to_string();
+            }
+            Err(msg) => {
+                self.edit_status = msg.to_string();
+            }
+        }
+    }
+
+    pub fn edit_reset_layout(&mut self) {
+        self.layout = DashboardLayout::default();
+        self.persist_layout("Reset to default — saved");
+        self.ensure_valid_active_panel();
+    }
+
+    fn persist_layout(&mut self, ok_msg: &str) {
+        match config::save_to_path(self.config_path.as_deref(), &self.layout) {
+            Ok(()) => self.edit_status = ok_msg.to_string(),
+            Err(err) => self.edit_status = err,
+        }
+    }
+
+    fn ensure_valid_active_panel(&mut self) {
+        if self.layout.is_visible(self.active_panel.panel_id()) {
+            return;
+        }
+        if let Some(first_visible) = self
+            .layout
+            .all_visible_ordered()
+            .into_iter()
+            .find_map(ActivePanel::from_panel_id)
+        {
+            self.active_panel = first_visible;
+        }
     }
 
     pub fn cycle_process_sort(&mut self) {
@@ -243,6 +388,9 @@ impl AppData {
     }
 
     pub fn start_process_filter(&mut self) {
+        if !self.layout.is_visible(PanelId::Processes) {
+            return;
+        }
         self.is_filtering_processes = true;
         self.active_panel = ActivePanel::Processes;
         if self.expanded_panel.is_some() {
@@ -278,13 +426,18 @@ impl AppData {
     }
 
     pub fn toggle_panel(&mut self) {
-        self.active_panel = match self.active_panel {
-            ActivePanel::Processes => ActivePanel::CpuCores,
-            ActivePanel::CpuCores => ActivePanel::Disks,
-            ActivePanel::Disks => ActivePanel::Network,
-            ActivePanel::Network => ActivePanel::Hardware,
-            ActivePanel::Hardware => ActivePanel::Processes,
-        };
+        let current_idx = ActivePanel::CYCLE_ORDER
+            .iter()
+            .position(|&p| p == self.active_panel)
+            .unwrap_or(0);
+        for offset in 1..=ActivePanel::CYCLE_ORDER.len() {
+            let candidate =
+                ActivePanel::CYCLE_ORDER[(current_idx + offset) % ActivePanel::CYCLE_ORDER.len()];
+            if self.layout.is_visible(candidate.panel_id()) {
+                self.active_panel = candidate;
+                break;
+            }
+        }
         if self.expanded_panel.is_some() {
             self.expanded_panel = Some(self.active_panel);
         }
@@ -362,146 +515,259 @@ fn step_prev(state: &mut TableState, len: usize) {
 pub fn draw(frame: &mut Frame, app: &mut AppData) {
     let area = frame.area();
 
-    if let Some(panel) = app.expanded_panel {
-        let root = Layout::vertical([
+    if !app.is_editing_layout {
+        if let Some(panel) = app.expanded_panel {
+            let root = Layout::vertical([
+                Constraint::Length(3),
+                Constraint::Min(10),
+                Constraint::Length(1),
+            ])
+            .split(area);
+
+            render_header(frame, root[0], app);
+            render_expanded_sector(frame, root[1], app, panel);
+            render_footer(frame, root[2], app);
+            return;
+        }
+    }
+
+    let root = if app.is_editing_layout {
+        Layout::vertical([
+            Constraint::Length(3),
+            Constraint::Min(10),
+            Constraint::Length(4),
+            Constraint::Length(1),
+        ])
+        .split(area)
+    } else {
+        Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(10),
             Constraint::Length(1),
         ])
-        .split(area);
-
-        render_header(frame, root[0], app);
-        render_expanded_sector(frame, root[1], app, panel);
-        render_footer(frame, root[2], app);
-        return;
-    }
-
-    let root = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Length(13),
-        Constraint::Min(10),
-        Constraint::Length(1),
-    ])
-    .split(area);
+        .split(area)
+    };
 
     render_header(frame, root[0], app);
 
-    let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
+    let body_area = root[1];
     app.history.cpu_usage.fill_u64(&mut app.cpu_spark_buf);
 
+    let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
+    let top_vis = app.layout.visible_in(LayoutZone::TopRow);
+    let left_vis = app.layout.visible_in(LayoutZone::BottomLeft);
+    let right_vis = app.layout.visible_in(LayoutZone::BottomRight);
+
     if area.width >= 100 {
-        let top_cols = Layout::horizontal([
-            Constraint::Percentage(28),
-            Constraint::Percentage(42),
-            Constraint::Percentage(30),
-        ])
-        .split(root[1]);
+        let has_top = !top_vis.is_empty();
+        let has_bottom = !left_vis.is_empty() || !right_vis.is_empty();
 
-        render_system(frame, top_cols[0], &app.system, app.processes.total_count);
-        render_hardware(
-            frame,
-            top_cols[1],
-            &app.hardware,
-            &app.cpu_spark_buf,
-            app.active_panel == ActivePanel::Hardware,
-        );
-        render_cpu_cores(
-            frame,
-            top_cols[2],
-            &app.hardware,
-            &mut app.cpu_table_state,
-            app.active_panel == ActivePanel::CpuCores,
-        );
+        let (top_area, bottom_area) = match (has_top, has_bottom) {
+            (true, true) => {
+                let bands =
+                    Layout::vertical([Constraint::Length(13), Constraint::Min(10)]).split(body_area);
+                (Some(bands[0]), Some(bands[1]))
+            }
+            (true, false) => (Some(body_area), None),
+            (false, true) => (None, Some(body_area)),
+            (false, false) => (None, None),
+        };
 
-        let bottom_cols =
-            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .split(root[2]);
-        let right_stack =
-            Layout::vertical([Constraint::Percentage(46), Constraint::Percentage(54)])
-                .split(bottom_cols[1]);
+        if let Some(top_rect) = top_area {
+            let constraints = if top_vis.as_slice()
+                == [PanelId::System, PanelId::Hardware, PanelId::CpuCores]
+            {
+                vec![
+                    Constraint::Percentage(28),
+                    Constraint::Percentage(42),
+                    Constraint::Percentage(30),
+                ]
+            } else {
+                vec![Constraint::Ratio(1, top_vis.len() as u32); top_vis.len()]
+            };
+            let cols = Layout::horizontal(constraints).split(top_rect);
+            for (slot, &panel_id) in cols.iter().zip(&top_vis) {
+                render_panel_by_id(frame, *slot, panel_id, app, &filtered_procs);
+            }
+        }
 
-        render_processes(
-            frame,
-            bottom_cols[0],
-            &filtered_procs,
-            app.processes.total_count,
-            app.process_sort,
-            &app.process_query,
-            app.is_filtering_processes,
-            &mut app.process_table_state,
-            app.active_panel == ActivePanel::Processes,
-        );
-        render_disks(
-            frame,
-            right_stack[0],
-            &app.hardware,
-            &mut app.disk_table_state,
-            app.active_panel == ActivePanel::Disks,
-        );
-        render_network(
-            frame,
-            right_stack[1],
-            &app.network,
-            &app.history,
-            &mut app.network_table_state,
-            app.active_panel == ActivePanel::Network,
-        );
+        if let Some(bottom_rect) = bottom_area {
+            let (left_area, right_area) = match (!left_vis.is_empty(), !right_vis.is_empty()) {
+                (true, true) => {
+                    let cols =
+                        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+                            .split(bottom_rect);
+                    (Some(cols[0]), Some(cols[1]))
+                }
+                (true, false) => (Some(bottom_rect), None),
+                (false, true) => (None, Some(bottom_rect)),
+                (false, false) => (None, None),
+            };
+
+            if let Some(left_rect) = left_area {
+                render_zone_stack(frame, left_rect, &left_vis, app, &filtered_procs);
+            }
+            if let Some(right_rect) = right_area {
+                render_zone_stack(frame, right_rect, &right_vis, app, &filtered_procs);
+            }
+        }
     } else {
-        let top_cols = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
-            .split(root[1]);
-        render_system(frame, top_cols[0], &app.system, app.processes.total_count);
-        render_hardware(
-            frame,
-            top_cols[1],
-            &app.hardware,
-            &app.cpu_spark_buf,
-            app.active_panel == ActivePanel::Hardware,
-        );
-
-        let bottom_stack = Layout::vertical([
-            Constraint::Percentage(24),
-            Constraint::Percentage(34),
-            Constraint::Percentage(21),
-            Constraint::Percentage(21),
-        ])
-        .split(root[2]);
-
-        render_cpu_cores(
-            frame,
-            bottom_stack[0],
-            &app.hardware,
-            &mut app.cpu_table_state,
-            app.active_panel == ActivePanel::CpuCores,
-        );
-        render_processes(
-            frame,
-            bottom_stack[1],
-            &filtered_procs,
-            app.processes.total_count,
-            app.process_sort,
-            &app.process_query,
-            app.is_filtering_processes,
-            &mut app.process_table_state,
-            app.active_panel == ActivePanel::Processes,
-        );
-        render_disks(
-            frame,
-            bottom_stack[2],
-            &app.hardware,
-            &mut app.disk_table_state,
-            app.active_panel == ActivePanel::Disks,
-        );
-        render_network(
-            frame,
-            bottom_stack[3],
-            &app.network,
-            &app.history,
-            &mut app.network_table_state,
-            app.active_panel == ActivePanel::Network,
-        );
+        let ordered = app.layout.all_visible_ordered();
+        if !ordered.is_empty() {
+            let constraints = vec![Constraint::Ratio(1, ordered.len() as u32); ordered.len()];
+            let stack = Layout::vertical(constraints).split(body_area);
+            for (slot, &panel_id) in stack.iter().zip(&ordered) {
+                render_panel_by_id(frame, *slot, panel_id, app, &filtered_procs);
+            }
+        }
     }
 
-    render_footer(frame, root[3], app);
+    if app.is_editing_layout {
+        render_edit_dock(frame, root[2], app);
+        render_footer(frame, root[3], app);
+    } else {
+        render_footer(frame, root[2], app);
+    }
+}
+
+fn render_zone_stack(
+    frame: &mut Frame,
+    area: Rect,
+    panels: &[PanelId],
+    app: &mut AppData,
+    filtered_procs: &[&ProcessInfo],
+) {
+    if panels.is_empty() {
+        return;
+    }
+    let constraints = if panels == [PanelId::Disks, PanelId::Network] {
+        vec![Constraint::Percentage(46), Constraint::Percentage(54)]
+    } else {
+        vec![Constraint::Ratio(1, panels.len() as u32); panels.len()]
+    };
+    let stack = Layout::vertical(constraints).split(area);
+    for (slot, &panel_id) in stack.iter().zip(panels) {
+        render_panel_by_id(frame, *slot, panel_id, app, filtered_procs);
+    }
+}
+
+fn render_panel_by_id(
+    frame: &mut Frame,
+    area: Rect,
+    panel_id: PanelId,
+    app: &mut AppData,
+    filtered_procs: &[&ProcessInfo],
+) {
+    let is_active =
+        !app.is_editing_layout && ActivePanel::from_panel_id(panel_id) == Some(app.active_panel);
+    let is_edit_selected = app.is_editing_layout && app.edit_target == panel_id;
+
+    match panel_id {
+        PanelId::System => render_system(
+            frame,
+            area,
+            &app.system,
+            app.processes.total_count,
+            is_edit_selected,
+        ),
+        PanelId::Hardware => render_hardware(
+            frame,
+            area,
+            &app.hardware,
+            &app.cpu_spark_buf,
+            is_active,
+            is_edit_selected,
+        ),
+        PanelId::CpuCores => render_cpu_cores(
+            frame,
+            area,
+            &app.hardware,
+            &mut app.cpu_table_state,
+            is_active,
+            is_edit_selected,
+        ),
+        PanelId::Processes => render_processes(
+            frame,
+            area,
+            filtered_procs,
+            app.processes.total_count,
+            app.process_sort,
+            &app.process_query,
+            app.is_filtering_processes,
+            &mut app.process_table_state,
+            is_active,
+            is_edit_selected,
+        ),
+        PanelId::Disks => render_disks(
+            frame,
+            area,
+            &app.hardware,
+            &mut app.disk_table_state,
+            is_active,
+            is_edit_selected,
+        ),
+        PanelId::Network => render_network(
+            frame,
+            area,
+            &app.network,
+            &app.history,
+            &mut app.network_table_state,
+            is_active,
+            is_edit_selected,
+        ),
+    }
+}
+
+fn render_edit_dock(frame: &mut Frame, area: Rect, app: &AppData) {
+    let mut panel_spans = vec![Span::styled(
+        "Panels: ",
+        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+    )];
+
+    for panel in PanelId::ALL {
+        let is_target = panel == app.edit_target;
+        let is_vis = app.layout.is_visible(panel);
+        let mark = if is_vis { "✓" } else { "✗" };
+        let token = format!("[{}:{} {}]", panel.number(), panel.short_label(), mark);
+
+        let style = if is_target {
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD)
+        } else if is_vis {
+            Style::default().fg(Color::White)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+
+        panel_spans.push(Span::styled(token, style));
+        panel_spans.push(Span::raw(" "));
+    }
+
+    let info_spans = vec![
+        Span::styled(
+            "Config: ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            app.config_path_display.as_str(),
+            Style::default().fg(Color::White),
+        ),
+        Span::raw("  |  "),
+        Span::styled(
+            app.edit_status.as_str(),
+            Style::default().fg(Color::Green),
+        ),
+    ];
+
+    let dock = Paragraph::new(vec![Line::from(panel_spans), Line::from(info_spans)]).block(
+        Block::bordered()
+            .border_type(BorderType::Double)
+            .border_style(Style::default().fg(Color::Yellow))
+            .title(" Layout Edit Mode "),
+    );
+    frame.render_widget(dock, area);
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
@@ -550,7 +816,16 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
         ),
     ];
 
-    if let Some(panel) = app.expanded_panel {
+    if app.is_editing_layout {
+        spans.push(Span::raw("  |  "));
+        spans.push(Span::styled(
+            " EDIT LAYOUT ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    } else if let Some(panel) = app.expanded_panel {
         spans.push(Span::raw("  |  "));
         spans.push(Span::styled(
             format!(" VIEW: {} ", panel.label()),
@@ -576,7 +851,13 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
     frame.render_widget(header, area);
 }
 
-fn render_system(frame: &mut Frame, area: Rect, sys: &SystemInfo, process_count: usize) {
+fn render_system(
+    frame: &mut Frame,
+    area: Rect,
+    sys: &SystemInfo,
+    process_count: usize,
+    is_edit_selected: bool,
+) {
     let lines = vec![
         kv_line("OS", sys.os),
         kv_line("Arch", sys.arch),
@@ -592,11 +873,15 @@ fn render_system(frame: &mut Frame, area: Rect, sys: &SystemInfo, process_count:
         kv_line("Processes", process_count.to_string()),
     ];
 
-    let widget = Paragraph::new(lines).block(
+    let block = if is_edit_selected {
+        theme::panel_block_with_edit(" System ", false, true, Color::Cyan)
+    } else {
         Block::bordered()
             .title(" System ")
-            .border_style(Style::default().fg(Color::Cyan)),
-    );
+            .border_style(Style::default().fg(Color::Cyan))
+    };
+
+    let widget = Paragraph::new(lines).block(block);
     frame.render_widget(widget, area);
 }
 
@@ -606,8 +891,9 @@ fn render_hardware(
     hw: &HardwareInfo,
     cpu_history: &[u64],
     is_active: bool,
+    is_edit_selected: bool,
 ) {
-    let outer = theme::panel_block(" Hardware ", is_active, Color::Magenta);
+    let outer = theme::panel_block_with_edit(" Hardware ", is_active, is_edit_selected, Color::Magenta);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -701,6 +987,7 @@ fn render_cpu_cores(
     hw: &HardwareInfo,
     table_state: &mut TableState,
     is_active: bool,
+    is_edit_selected: bool,
 ) {
     let header = Row::new(["Core", "Freq", "Use", "Load"])
         .style(
@@ -737,7 +1024,12 @@ fn render_cpu_cores(
 
     let table = Table::new(rows, widths)
         .header(header)
-        .block(theme::panel_block(" CPU Cores ", is_active, Color::Green))
+        .block(theme::panel_block_with_edit(
+            " CPU Cores ",
+            is_active,
+            is_edit_selected,
+            Color::Green,
+        ))
         .row_highlight_style(theme::selection_style(is_active))
         .highlight_symbol(theme::selection_symbol(is_active));
 
@@ -755,6 +1047,7 @@ fn render_processes(
     is_filtering: bool,
     table_state: &mut TableState,
     is_active: bool,
+    is_edit_selected: bool,
 ) {
     let count_label = if query.is_empty() {
         format!("{}", total_count)
@@ -778,7 +1071,12 @@ fn render_processes(
     } else {
         Color::Cyan
     };
-    let outer = theme::panel_block(title, is_active || is_filtering, accent);
+    let outer = theme::panel_block_with_edit(
+        title,
+        is_active || is_filtering,
+        is_edit_selected,
+        accent,
+    );
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -887,6 +1185,7 @@ fn render_disks(
     hw: &HardwareInfo,
     table_state: &mut TableState,
     is_active: bool,
+    is_edit_selected: bool,
 ) {
     let header = Row::new(["Mount", "FS", "Used / Total", "Avail", "Use"])
         .style(
@@ -936,7 +1235,12 @@ fn render_disks(
 
     let table = Table::new(rows, widths)
         .header(header)
-        .block(theme::panel_block(" Storage ", is_active, Color::Yellow))
+        .block(theme::panel_block_with_edit(
+            " Storage ",
+            is_active,
+            is_edit_selected,
+            Color::Yellow,
+        ))
         .row_highlight_style(theme::selection_style(is_active))
         .highlight_symbol(theme::selection_symbol(is_active));
 
@@ -950,8 +1254,9 @@ fn render_network(
     history: &MetricsHistory,
     table_state: &mut TableState,
     is_active: bool,
+    is_edit_selected: bool,
 ) {
-    let outer = theme::panel_block(" Network ", is_active, Color::Blue);
+    let outer = theme::panel_block_with_edit(" Network ", is_active, is_edit_selected, Color::Blue);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -1228,6 +1533,7 @@ fn render_expanded_cpu_cores(frame: &mut Frame, area: Rect, app: &mut AppData) {
         &app.hardware,
         &mut app.cpu_table_state,
         true,
+        false,
     );
 
     let selected_idx = app.cpu_table_state.selected().unwrap_or(0);
@@ -1427,6 +1733,7 @@ fn render_expanded_processes(frame: &mut Frame, area: Rect, app: &mut AppData) {
         app.is_filtering_processes,
         &mut app.process_table_state,
         true,
+        false,
     );
 }
 
@@ -1481,6 +1788,7 @@ fn render_expanded_disks(frame: &mut Frame, area: Rect, app: &mut AppData) {
         &app.hardware,
         &mut app.disk_table_state,
         true,
+        false,
     );
 
     let detail_block = Block::bordered()
@@ -1604,6 +1912,7 @@ fn render_expanded_network(frame: &mut Frame, area: Rect, app: &mut AppData) {
         &app.history,
         &mut app.network_table_state,
         true,
+        false,
     );
 }
 
@@ -1654,6 +1963,44 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &AppData) {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw("Clear"),
+        ]
+    } else if app.is_editing_layout {
+        vec![
+            Span::styled(
+                " [1-6/Tab] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Select  "),
+            Span::styled(
+                "[Space/v] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Show/Hide  "),
+            Span::styled(
+                "[←↑↓→] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Move/Swap  "),
+            Span::styled(
+                "[0] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Reset  "),
+            Span::styled(
+                "[e/Esc] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Done"),
         ]
     } else {
         let esc_label = if app.expanded_panel.is_some() {
@@ -1724,6 +2071,13 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &AppData) {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw("Panel  "),
+            Span::styled(
+                "[e] ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Edit  "),
             Span::styled(
                 "[↑/↓] ",
                 Style::default()
@@ -1828,10 +2182,20 @@ fn format_uptime(seconds: u64) -> String {
 mod tests {
     use ratatui::{backend::TestBackend, widgets::TableState, Terminal};
 
+    use crate::config::{DashboardLayout, MoveDir, PanelId};
+
     use super::{
-        format_bytes, format_speed, format_uptime, render_processes, usage_bar, usage_ratio,
+        draw, format_bytes, format_speed, format_uptime, render_processes, usage_bar, usage_ratio,
         ActivePanel, AppData, ProcessInfo, ProcessSort,
     };
+
+    fn test_app() -> AppData {
+        AppData::with_layout(
+            DashboardLayout::default(),
+            None,
+            "Test default".to_string(),
+        )
+    }
 
     #[test]
     fn process_table_renders_only_the_visible_window() {
@@ -1864,6 +2228,7 @@ mod tests {
                     false,
                     &mut state,
                     true,
+                    false,
                 );
             })
             .unwrap();
@@ -1912,6 +2277,7 @@ mod tests {
                         false,
                         &mut state,
                         is_active,
+                        false,
                     );
                 })
                 .unwrap();
@@ -1964,7 +2330,7 @@ mod tests {
 
     #[test]
     fn debounces_consecutive_manual_refreshes() {
-        let mut app = AppData::new();
+        let mut app = test_app();
         assert_eq!(app.history.sample_count(), 1);
 
         // Consecutive manual refresh immediately after startup is debounced
@@ -1985,7 +2351,7 @@ mod tests {
 
     #[test]
     fn pause_freezes_tick_updates_and_resume_resets_baselines() {
-        let mut app = AppData::new();
+        let mut app = test_app();
         assert!(!app.is_paused);
         assert_eq!(app.history.sample_count(), 1);
 
@@ -2019,7 +2385,7 @@ mod tests {
 
     #[test]
     fn cycles_panels_and_toggles_expanded_view() {
-        let mut app = AppData::new();
+        let mut app = test_app();
         assert_eq!(app.active_panel, ActivePanel::Processes);
         assert_eq!(app.expanded_panel, None);
 
@@ -2044,8 +2410,86 @@ mod tests {
     }
 
     #[test]
+    fn tab_skips_hidden_panels_in_normal_mode() {
+        let mut app = test_app();
+        app.toggle_edit_mode();
+        app.edit_select_number(PanelId::CpuCores.number());
+        app.edit_toggle_visibility();
+        app.exit_edit_mode();
+
+        assert_eq!(app.active_panel, ActivePanel::Processes);
+        app.toggle_panel();
+        assert_eq!(app.active_panel, ActivePanel::Disks);
+    }
+
+    #[test]
+    fn edit_mode_renders_dock_and_reflows_hidden_panels() {
+        let mut app = test_app();
+        app.config_path_display = "~/.config/rusys/layout.toml".to_string();
+        app.toggle_edit_mode();
+        app.edit_select_number(PanelId::CpuCores.number());
+        app.edit_toggle_visibility();
+        app.edit_select_number(PanelId::Processes.number());
+        app.edit_move(MoveDir::Right);
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+
+        assert!(text.contains("EDIT LAYOUT"));
+        assert!(text.contains("Layout Edit Mode"));
+        assert!(text.contains("~/.config/rusys/layout.toml"));
+        assert!(text.contains("[3:Cores ✗]"));
+        assert!(text.contains("EDIT: Processes"));
+    }
+
+    #[test]
+    fn hiding_top_row_and_column_expands_remaining_panels() {
+        let mut app = test_app();
+        app.toggle_edit_mode();
+        for panel in [
+            PanelId::System,
+            PanelId::Hardware,
+            PanelId::CpuCores,
+            PanelId::Disks,
+            PanelId::Network,
+        ] {
+            app.edit_select_number(panel.number());
+            app.edit_toggle_visibility();
+        }
+        app.exit_edit_mode();
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let buf = terminal.backend().buffer();
+        let full_text: String = buf.content().iter().map(|cell| cell.symbol()).collect();
+
+        assert!(full_text.contains("Processes"));
+        assert!(!full_text.contains("Hardware"));
+        assert!(!full_text.contains("CPU Cores"));
+        assert!(!full_text.contains("Storage"));
+        assert!(!full_text.contains("Network"));
+
+        // Top band (y = 3, right under 3-row header) now belongs to expanded Processes panel
+        let top_row_border: String = (0..120)
+            .map(|x| buf.content()[3 * 120 + x].symbol())
+            .collect();
+        assert!(top_row_border.contains("Processes"));
+        // Processes panel expands across full terminal width (right border at x = 119)
+        assert_eq!(buf.content()[3 * 120 + 119].symbol(), "┓");
+    }
+
+    #[test]
     fn manages_interactive_process_filtering() {
-        let mut app = AppData::new();
+        let mut app = test_app();
         app.start_process_filter();
         assert!(app.is_filtering_processes);
 

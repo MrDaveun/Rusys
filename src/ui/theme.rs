@@ -25,6 +25,28 @@ pub fn panel_block(title: impl Into<String>, is_active: bool, accent: Color) -> 
     }
 }
 
+pub fn panel_block_with_edit(
+    title: impl Into<String>,
+    is_active: bool,
+    is_edit_selected: bool,
+    accent: Color,
+) -> Block<'static> {
+    if is_edit_selected {
+        let raw = title.into();
+        let trimmed = raw.trim();
+        return Block::bordered()
+            .border_type(BorderType::Double)
+            .border_style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            .title(Line::from(Span::styled(
+                format!(" ✎ EDIT: {} ", trimmed),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            )));
+    }
+    panel_block(title, is_active, accent)
+}
+
 pub fn selection_style(is_active: bool) -> Style {
     if is_active {
         Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
@@ -47,9 +69,13 @@ pub fn muted() -> Style {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::style::Modifier;
+    use ratatui::{
+        backend::TestBackend,
+        style::{Color, Modifier},
+        Terminal,
+    };
 
-    use super::{muted, selection_style, selection_symbol};
+    use super::{muted, panel_block_with_edit, selection_style, selection_symbol};
 
     #[test]
     fn active_selection_is_reversed_and_inactive_is_not() {
@@ -67,5 +93,24 @@ mod tests {
     fn muted_style_does_not_depend_on_a_specific_color() {
         assert_eq!(muted().fg, None);
         assert!(muted().add_modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn edit_selected_panel_renders_edit_prefix() {
+        let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        terminal
+            .draw(|frame| {
+                let block = panel_block_with_edit(" Hardware ", false, true, Color::Magenta);
+                frame.render_widget(block, frame.area());
+            })
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("EDIT: Hardware"));
     }
 }

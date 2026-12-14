@@ -35,7 +35,8 @@
 **Rusys** inspects your local machine and renders live operating system, hardware, per-core CPU, memory/swap, storage, network, and process metrics inside an interactive terminal dashboard that refreshes every second.
 
 - **Ultra-Low Memory Footprint:** Typically uses **~1.5–4.5 MB RSS** (~2.5 MB private memory) and ~1% CPU—less than half the RAM of `btop`—even with 1,000+ active processes and 60-sample history buffers enabled.
-- **Real-time & Local-only**: All telemetry is read directly from your OS without logging, disk writes, or network transmission.
+- **Customizable Dashboard Layout (`e`)**: Press `e` to enter **Layout Edit Mode**, show or hide any of the 6 panels (`System`, `Hardware`, `CPU Cores`, `Processes`, `Storage`, `Network`), and move or swap panels across dashboard zones (`TopRow`, `BottomLeft`, `BottomRight`) with automatic neighbor reflow. Every change auto-saves locally and the active config file path is shown directly inside the Edit Dock.
+- **Real-time & Local-only**: All telemetry is read directly from your OS without metric logging or network transmission; only optional layout preferences are saved locally when customized.
 - **60-Sample History & Expanded Sector Charts**: Keeps bounded 60-sample `f32` ring buffers (`src/history/mod.rs`) tracking global metrics, active interfaces, the top 30 CPU and top 30 RAM processes, plus the currently selected (pinned) PID—with compact `Sparkline`s on the main dashboard and detailed `Chart` / `BarChart` screens when pressing `Enter`.
 - **Accurate, Spike-Free Sampling**: Respects `sysinfo::MINIMUM_CPU_UPDATE_INTERVAL`, debounces manual refreshes, skips partial/duplicate history entries, and resets collector baselines when resuming from pause (`Space`).
 - **Pause & Inspect**: Freeze live updates and history recording at any time with `Space` without interrupting navigation, sorting, or filtering.
@@ -50,7 +51,11 @@
 
 ## Collected Information & Usage
 
-All metrics are read locally in real time and used **exclusively for on-screen display** inside the terminal interface. Nothing is written to disk, logged, or transmitted over any network.
+All metrics are read locally in real time and used **exclusively for on-screen display** inside the terminal interface. System telemetry is never logged or transmitted over any network. The only local file written by Rusys is your optional UI layout configuration (`layout.toml`) when you edit the dashboard (`e`):
+
+- **Linux**: `$XDG_CONFIG_HOME/rusys/layout.toml` (or `~/.config/rusys/layout.toml`)
+- **macOS**: `~/Library/Application Support/rusys/layout.toml`
+- **Windows**: `%APPDATA%\rusys\layout.toml`
 
 | Module | Collected Metrics | How It Is Used |
 | :--- | :--- | :--- |
@@ -70,8 +75,19 @@ All metrics are read locally in real time and used **exclusively for on-screen d
 | **`r`** | Trigger a manual refresh (debounced to the minimum CPU interval; refreshes memory/disks only while paused) |
 | **`/`** | Start real-time case-insensitive process filtering (`Enter` to apply, `Esc` to clear) |
 | **`s`** | Cycle process list sorting (`CPU%` → `MEM` → `PID`) |
-| **`Tab`** | Switch active sector between **Processes**, **CPU Cores**, **Storage**, **Network**, and **Hardware** |
+| **`Tab`** | Switch active sector between visible panels (**Processes**, **CPU Cores**, **Storage**, **Network**, and **Hardware**) |
+| **`e`** | Enter or exit **Layout Edit Mode** |
 | **`↑` / `↓`** or **`j` / `k`** | Navigate rows in the active panel |
+
+### Layout Edit Mode Controls (when `e` is active)
+
+| Key | Action |
+| :--- | :--- |
+| **`1`–`6`** or **`Tab` / `Shift+Tab`** | Select any panel (including hidden ones shown in the Edit Dock) |
+| **`Space` / `v`** | Show or hide the selected panel (remaining panels expand to fill freed space; at least 1 panel must remain visible) |
+| **`←` `↑` `↓` `→`** or **`h` `j` `k` `l`** | Move or swap the selected panel across dashboard zones |
+| **`0` / `Backspace`** | Reset layout to default and save |
+| **`e` / `Esc` / `Enter` / `q`** | Exit Layout Edit Mode |
 
 ## Project Structure
 
@@ -90,9 +106,11 @@ Rusys/
 ├── README.md
 └── src/
     ├── main.rs             # Terminal initialization, 1s refresh loop, pause & key handling
+    ├── config/
+    │   └── mod.rs          # Dashboard layout state, zone reflow/swaps, local TOML config persistence & tests
     ├── ui/
-    │   ├── mod.rs          # Ratatui dashboard, windowed process table, sparklines, expanded charts, and tests
-    │   └── theme.rs        # Adaptive ANSI focus borders, selection styles, muted modifier, and unit tests
+    │   ├── mod.rs          # Ratatui dashboard, dynamic layout, Edit Dock, expanded charts, and tests
+    │   └── theme.rs        # Adaptive ANSI focus borders, Edit Mode border highlight, selection styles, and tests
     ├── history/
     │   └── mod.rs          # 60-sample f32 ring buffers, top-30 + pinned PID tracking, and unit tests
     ├── system/
