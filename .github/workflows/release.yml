@@ -54,10 +54,97 @@ jobs:
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package Unix archive
-        if: runner.os != 'Windows'
+      - name: Package Linux archive
+        if: runner.os == 'Linux'
         shell: bash
-        run: tar -czf "${{ matrix.asset_name }}" -C "target/${{ matrix.target }}/release" "${{ matrix.binary }}"
+        run: |
+          PKG_DIR="pkg/${{ matrix.target }}"
+          rm -rf "${PKG_DIR}"
+          mkdir -p "${PKG_DIR}/icons/hicolor/scalable/apps"
+
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "${PKG_DIR}/rusys"
+          chmod +x "${PKG_DIR}/rusys"
+
+          for size in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+            mkdir -p "${PKG_DIR}/icons/hicolor/${size}/apps"
+            cp "assets/Linux/icon_${size}.png" "${PKG_DIR}/icons/hicolor/${size}/apps/rusys.png"
+          done
+          cp "assets/Linux/icon_scalable.svg" "${PKG_DIR}/icons/hicolor/scalable/apps/rusys.svg"
+
+          cat <<'EOF' > "${PKG_DIR}/rusys.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=Rusys
+          Comment=Lightweight real-time terminal system monitor
+          Exec=rusys
+          Icon=rusys
+          Terminal=true
+          Categories=System;Monitor;
+          EOF
+
+          tar -czf "${{ matrix.asset_name }}" -C "${PKG_DIR}" rusys rusys.desktop icons
+
+      - name: Package macOS archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          PKG_DIR="pkg/${{ matrix.target }}"
+          APP_DIR="${PKG_DIR}/Rusys.app"
+          rm -rf "${PKG_DIR}"
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "${PKG_DIR}/rusys"
+          chmod +x "${PKG_DIR}/rusys"
+
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "${APP_DIR}/Contents/MacOS/rusys"
+          chmod +x "${APP_DIR}/Contents/MacOS/rusys"
+          cp "assets/Mac/app_icon.icns" "${APP_DIR}/Contents/Resources/app_icon.icns"
+
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+
+          cat <<EOF > "${APP_DIR}/Contents/Info.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Rusys</string>
+            <key>CFBundleDisplayName</key>
+            <string>Rusys</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.rusys.monitor</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleExecutable</key>
+            <string>rusys-launcher</string>
+            <key>CFBundleIconFile</key>
+            <string>app_icon</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          cat <<'EOF' > "${APP_DIR}/Contents/MacOS/rusys-launcher"
+          #!/bin/sh
+          SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+          exec osascript - "$SCRIPT_DIR/rusys" <<'APPLESCRIPT'
+          on run argv
+            set binPath to item 1 of argv
+            tell application "Terminal"
+              do script quoted form of binPath
+              activate
+            end tell
+          end run
+          APPLESCRIPT
+          EOF
+          chmod +x "${APP_DIR}/Contents/MacOS/rusys-launcher"
+
+          COPYFILE_DISABLE=1 tar -czf "${{ matrix.asset_name }}" -C "${PKG_DIR}" rusys Rusys.app
 
       - name: Package Windows archive
         if: runner.os == 'Windows'

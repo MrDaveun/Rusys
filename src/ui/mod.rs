@@ -563,8 +563,13 @@ pub fn draw(frame: &mut Frame, app: &mut AppData) {
 
         let (top_area, bottom_area) = match (has_top, has_bottom) {
             (true, true) => {
-                let bands =
-                    Layout::vertical([Constraint::Length(13), Constraint::Min(10)]).split(body_area);
+                let top_height = if body_area.height >= 19 {
+                    13
+                } else {
+                    (body_area.height / 2).max(5)
+                };
+                let bands = Layout::vertical([Constraint::Length(top_height), Constraint::Min(3)])
+                    .split(body_area);
                 (Some(bands[0]), Some(bands[1]))
             }
             (true, false) => (Some(body_area), None),
@@ -761,7 +766,9 @@ fn render_edit_dock(frame: &mut Frame, area: Rect, app: &AppData) {
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
-    let hostname = app.system.hostname.as_deref().unwrap_or("unknown");
+    let raw_hostname = app.system.hostname.as_deref().unwrap_or("unknown");
+    let hostname = truncate_chars(&sanitize_line(raw_hostname), 24);
+    let os_name = sanitize_line(app.system.os);
     let cpu_text = format!("{:.1}%", app.hardware.cpu.usage_percent);
     let swap_text = if app.hardware.swap.total > 0 {
         format!(
@@ -772,28 +779,34 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
     } else {
         "off".to_string()
     };
+    let procs_text = app.processes.total_count.to_string();
 
-    let mut spans = vec![Span::styled(
+    let mut spans: Vec<Span<'static>> = vec![Span::styled(
         " RUSYS ",
         Style::default()
             .fg(Color::Black)
             .bg(Color::Cyan)
             .add_modifier(Modifier::BOLD),
     )];
+    let mut used = " RUSYS ".chars().count();
 
     if app.is_editing_layout {
+        let badge = " EDIT LAYOUT ";
         spans.push(Span::raw(" "));
         spans.push(Span::styled(
-            " EDIT LAYOUT ",
+            badge,
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
         ));
+        used += 1 + badge.chars().count();
     } else if let Some(panel) = app.expanded_panel {
+        let badge = format!(" VIEW: {} ", panel.label());
+        used += 1 + badge.chars().count();
         spans.push(Span::raw(" "));
         spans.push(Span::styled(
-            format!(" VIEW: {} ", panel.label()),
+            badge,
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Blue)
@@ -802,41 +815,50 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
     }
 
     if app.is_paused {
+        let badge = " PAUSED ";
         spans.push(Span::raw(" "));
         spans.push(Span::styled(
-            " PAUSED ",
+            badge,
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
         ));
+        used += 1 + badge.chars().count();
     }
 
-    spans.extend([
-        Span::raw("  Host: "),
-        Span::styled(
+    let inner_width = area.width.saturating_sub(2) as usize;
+    let segments: [(&str, String, Style); 5] = [
+        (
+            "Host: ",
             hostname,
             Style::default()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::raw("  |  OS: "),
-        Span::styled(app.system.os, Style::default().fg(Color::Green)),
-        Span::raw("  |  CPU: "),
-        Span::styled(
+        ("OS: ", os_name, Style::default().fg(Color::Green)),
+        (
+            "CPU: ",
             cpu_text,
             Style::default()
                 .fg(usage_color(app.hardware.cpu.usage_percent as f64 / 100.0))
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::raw("  |  Swap: "),
-        Span::styled(swap_text, Style::default().fg(Color::Magenta)),
-        Span::raw("  |  Procs: "),
-        Span::styled(
-            app.processes.total_count.to_string(),
-            Style::default().fg(Color::White),
-        ),
-    ]);
+        ("Swap: ", swap_text, Style::default().fg(Color::Magenta)),
+        ("Procs: ", procs_text, Style::default().fg(Color::White)),
+    ];
+
+    for (idx, (label, value, style)) in segments.into_iter().enumerate() {
+        let sep = if idx == 0 { "  " } else { "  |  " };
+        let seg_width = sep.chars().count() + label.chars().count() + value.chars().count();
+        if used + seg_width > inner_width {
+            continue;
+        }
+        spans.push(Span::raw(sep));
+        spans.push(Span::raw(label));
+        spans.push(Span::styled(value, style));
+        used += seg_width;
+    }
 
     let header = Paragraph::new(Line::from(spans)).block(Block::bordered());
     frame.render_widget(header, area);
@@ -849,21 +871,6 @@ fn render_system(
     process_count: usize,
     is_edit_selected: bool,
 ) {
-    let lines = vec![
-        kv_line("OS", sys.os),
-        kv_line("Arch", sys.arch),
-        kv_line("Family", sys.family),
-        kv_line("Hostname", sys.hostname.as_deref().unwrap_or("unknown")),
-        kv_line("OS Version", sys.os_version.as_deref().unwrap_or("unknown")),
-        kv_line(
-            "Kernel",
-            sys.kernel_version.as_deref().unwrap_or("unknown"),
-        ),
-        kv_line("Distro", sys.distribution.as_str()),
-        kv_line("Uptime", format_uptime(sys.uptime)),
-        kv_line("Processes", process_count.to_string()),
-    ];
-
     let block = if is_edit_selected {
         theme::panel_block_with_edit(" System ", false, true, Color::Cyan)
     } else {
@@ -871,6 +878,31 @@ fn render_system(
             .title(" System ")
             .border_style(Style::default().fg(Color::Cyan))
     };
+    let inner = block.inner(area);
+
+    let lines = vec![
+        kv_line_fit("OS", sys.os, inner.width),
+        kv_line_fit("Arch", sys.arch, inner.width),
+        kv_line_fit("Family", sys.family, inner.width),
+        kv_line_fit(
+            "Hostname",
+            sys.hostname.as_deref().unwrap_or("unknown"),
+            inner.width,
+        ),
+        kv_line_fit(
+            "OS Version",
+            sys.os_version.as_deref().unwrap_or("unknown"),
+            inner.width,
+        ),
+        kv_line_fit(
+            "Kernel",
+            sys.kernel_version.as_deref().unwrap_or("unknown"),
+            inner.width,
+        ),
+        kv_line_fit("Distro", sys.distribution.as_str(), inner.width),
+        kv_line_fit("Uptime", format_uptime(sys.uptime), inner.width),
+        kv_line_fit("Processes", process_count.to_string(), inner.width),
+    ];
 
     let widget = Paragraph::new(lines).block(block);
     frame.render_widget(widget, area);
@@ -884,36 +916,55 @@ fn render_hardware(
     is_active: bool,
     is_edit_selected: bool,
 ) {
-    let outer = theme::panel_block_with_edit(" Hardware ", is_active, is_edit_selected, Color::Magenta);
+    let outer =
+        theme::panel_block_with_edit(" Hardware ", is_active, is_edit_selected, Color::Magenta);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
-    let chunks = Layout::vertical([
-        Constraint::Length(2),
-        Constraint::Length(3),
-        Constraint::Length(3),
-        Constraint::Length(3),
-    ])
-    .split(inner);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let chunks = if inner.height >= 11 {
+        Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Length(3),
+        ])
+        .split(inner)
+    } else {
+        let info_height = 2.min(inner.height);
+        Layout::vertical([
+            Constraint::Length(info_height),
+            Constraint::Ratio(1, 3),
+            Constraint::Ratio(1, 3),
+            Constraint::Ratio(1, 3),
+        ])
+        .split(inner)
+    };
 
     let cpu_lines = vec![
-        kv_line("CPU", hw.cpu.name.as_str()),
-        kv_line(
+        kv_line_fit("CPU", hw.cpu.name.as_str(), inner.width),
+        kv_line_fit(
             "Details",
             format!(
                 "{} | {} MHz | {} cores",
-                hw.cpu.manufacturer, hw.cpu.frequency, hw.cpu.cores
+                sanitize_line(&hw.cpu.manufacturer),
+                hw.cpu.frequency,
+                hw.cpu.cores
             ),
+            inner.width,
         ),
     ];
     frame.render_widget(Paragraph::new(cpu_lines), chunks[0]);
 
     let cpu_row = Layout::horizontal([Constraint::Percentage(62), Constraint::Percentage(38)])
+        .spacing(1)
         .split(chunks[1]);
 
     let cpu_ratio = (hw.cpu.usage_percent as f64 / 100.0).clamp(0.0, 1.0);
-    let cpu_gauge = Gauge::default()
-        .block(Block::bordered().title(" CPU Usage "))
+    let mut cpu_gauge = Gauge::default()
         .gauge_style(
             Style::default()
                 .fg(usage_color(cpu_ratio))
@@ -921,25 +972,43 @@ fn render_hardware(
         )
         .ratio(cpu_ratio)
         .label(format!("{:.1}%", hw.cpu.usage_percent));
+    if chunks[1].height >= 3 {
+        cpu_gauge = cpu_gauge.block(Block::bordered().title(" CPU Usage "));
+    }
     frame.render_widget(cpu_gauge, cpu_row[0]);
 
-    let cpu_spark = Sparkline::default()
-        .block(Block::bordered().title(" CPU 60s "))
+    let mut cpu_spark = Sparkline::default()
         .data(cpu_history.iter().copied())
         .max(100)
         .direction(RenderDirection::LeftToRight)
         .style(Style::default().fg(usage_color(cpu_ratio)));
+    if chunks[1].height >= 3 {
+        cpu_spark = cpu_spark.block(Block::bordered().title(" CPU 60s "));
+    }
     frame.render_widget(cpu_spark, cpu_row[1]);
 
     let ram_ratio = usage_ratio(hw.ram.used, hw.ram.total);
-    let ram_label = format!(
-        "{} / {} (Avail: {})",
-        format_bytes(hw.ram.used),
-        format_bytes(hw.ram.total),
-        format_bytes(hw.ram.available)
+    let ram_inner_w = if chunks[2].height >= 3 {
+        chunks[2].width.saturating_sub(2)
+    } else {
+        chunks[2].width
+    };
+    let ram_label = fit_gauge_label(
+        format!(
+            "{} / {} (Avail: {})",
+            format_bytes(hw.ram.used),
+            format_bytes(hw.ram.total),
+            format_bytes(hw.ram.available)
+        ),
+        format!(
+            "{} / {}",
+            format_bytes(hw.ram.used),
+            format_bytes(hw.ram.total)
+        ),
+        ram_ratio,
+        ram_inner_w,
     );
-    let ram_gauge = Gauge::default()
-        .block(Block::bordered().title(" RAM Usage "))
+    let mut ram_gauge = Gauge::default()
         .gauge_style(
             Style::default()
                 .fg(usage_color(ram_ratio))
@@ -947,21 +1016,39 @@ fn render_hardware(
         )
         .ratio(ram_ratio)
         .label(ram_label);
+    if chunks[2].height >= 3 {
+        ram_gauge = ram_gauge.block(Block::bordered().title(" RAM Usage "));
+    }
     frame.render_widget(ram_gauge, chunks[2]);
 
     let swap_ratio = usage_ratio(hw.swap.used, hw.swap.total);
-    let swap_label = if hw.swap.total > 0 {
-        format!(
-            "{} / {} (Free: {})",
-            format_bytes(hw.swap.used),
-            format_bytes(hw.swap.total),
-            format_bytes(hw.swap.free)
-        )
+    let swap_inner_w = if chunks[3].height >= 3 {
+        chunks[3].width.saturating_sub(2)
     } else {
-        "Not configured (0 B)".to_string()
+        chunks[3].width
     };
-    let swap_gauge = Gauge::default()
-        .block(Block::bordered().title(" Swap Usage "))
+    let swap_label = if hw.swap.total > 0 {
+        fit_gauge_label(
+            format!(
+                "{} / {} (Free: {})",
+                format_bytes(hw.swap.used),
+                format_bytes(hw.swap.total),
+                format_bytes(hw.swap.free)
+            ),
+            format!(
+                "{} / {}",
+                format_bytes(hw.swap.used),
+                format_bytes(hw.swap.total)
+            ),
+            swap_ratio,
+            swap_inner_w,
+        )
+    } else if swap_inner_w >= 20 {
+        "Not configured (0 B)".to_string()
+    } else {
+        "off".to_string()
+    };
+    let mut swap_gauge = Gauge::default()
         .gauge_style(
             Style::default()
                 .fg(usage_color(swap_ratio))
@@ -969,6 +1056,9 @@ fn render_hardware(
         )
         .ratio(swap_ratio)
         .label(swap_label);
+    if chunks[3].height >= 3 {
+        swap_gauge = swap_gauge.block(Block::bordered().title(" Swap Usage "));
+    }
     frame.render_widget(swap_gauge, chunks[3]);
 }
 
@@ -988,33 +1078,63 @@ fn render_cpu_cores(
         )
         .bottom_margin(1);
 
+    let content_width = area.width.saturating_sub(4);
+    let compact_cols = content_width < 26;
+    let bar_width = if compact_cols {
+        4
+    } else {
+        content_width.saturating_sub(21).clamp(4, 10) as usize
+    };
+
     let rows: Vec<Row> = hw
         .cpu
         .cores_usage
         .iter()
         .map(|core| {
             let ratio = (core.usage_percent as f64 / 100.0).clamp(0.0, 1.0);
-            let bar = usage_bar(ratio, 8);
+            let filled = (ratio * bar_width as f64).round() as usize;
+            let empty = bar_width.saturating_sub(filled);
+            let freq_text = if compact_cols || core.frequency >= 10_000 {
+                format!("{}M", core.frequency)
+            } else {
+                format!("{}MHz", core.frequency)
+            };
+            let core_name = sanitize_line(&core.name);
+            let color = usage_color(ratio);
+
+            let bar_line = Line::from(vec![
+                Span::styled("█".repeat(filled), Style::default().fg(color)),
+                Span::styled("░".repeat(empty), theme::muted()),
+            ]);
 
             Row::new(vec![
-                Cell::from(core.name.as_str()),
-                Cell::from(format!("{}MHz", core.frequency)),
-                Cell::from(format!("{:.1}%", core.usage_percent))
-                    .style(Style::default().fg(usage_color(ratio))),
-                Cell::from(bar).style(Style::default().fg(usage_color(ratio))),
+                Cell::from(core_name),
+                Cell::from(freq_text),
+                Cell::from(format!("{:.1}%", core.usage_percent)).style(Style::default().fg(color)),
+                Cell::from(bar_line),
             ])
         })
         .collect();
 
-    let widths = [
-        Constraint::Percentage(24),
-        Constraint::Percentage(26),
-        Constraint::Percentage(22),
-        Constraint::Percentage(28),
-    ];
+    let widths = if compact_cols {
+        [
+            Constraint::Percentage(26),
+            Constraint::Percentage(26),
+            Constraint::Percentage(24),
+            Constraint::Percentage(24),
+        ]
+    } else {
+        [
+            Constraint::Min(5),
+            Constraint::Length(7),
+            Constraint::Length(6),
+            Constraint::Min(bar_width as u16),
+        ]
+    };
 
     let table = Table::new(rows, widths)
         .header(header)
+        .column_spacing(1)
         .block(theme::panel_block_with_edit(
             " CPU Cores ",
             is_active,
@@ -1302,11 +1422,11 @@ fn render_network(
         };
 
         vec![
-            Line::from(format!(
+            sanitize_line(&format!(
                 "MAC: {} | MTU: {} | IPs: {}",
                 iface.mac_address, iface.mtu, ips
             )),
-            Line::from(format!(
+            sanitize_line(&format!(
                 "Pkts: ↓{} ↑{} | Err: ↓{} ↑{} | Delta: ↓{} ↑{}",
                 iface.packets_received,
                 iface.packets_transmitted,
@@ -1317,16 +1437,21 @@ fn render_network(
             )),
         ]
     } else {
-        vec![Line::from("No network interface selected")]
+        vec!["No network interface selected".to_string()]
     };
 
     if inner.width >= 56 {
-        let bottom_split =
-            Layout::horizontal([Constraint::Percentage(72), Constraint::Percentage(28)])
-                .split(chunks[1]);
+        let bottom_split = Layout::horizontal([Constraint::Min(28), Constraint::Length(14)])
+            .spacing(2)
+            .split(chunks[1]);
+
+        let fitted_lines: Vec<Line> = detail_lines
+            .into_iter()
+            .map(|line| Line::from(truncate_chars(&line, bottom_split[0].width as usize)))
+            .collect();
 
         frame.render_widget(
-            Paragraph::new(detail_lines).style(Style::default().fg(Color::Gray)),
+            Paragraph::new(fitted_lines).style(Style::default().fg(Color::Gray)),
             bottom_split[0],
         );
 
@@ -1352,8 +1477,12 @@ fn render_network(
             spark_rows[1],
         );
     } else {
+        let fitted_lines: Vec<Line> = detail_lines
+            .into_iter()
+            .map(|line| Line::from(truncate_chars(&line, chunks[1].width as usize)))
+            .collect();
         frame.render_widget(
-            Paragraph::new(detail_lines).style(Style::default().fg(Color::Gray)),
+            Paragraph::new(fitted_lines).style(Style::default().fg(Color::Gray)),
             chunks[1],
         );
     }
@@ -2082,6 +2211,73 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &AppData) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+fn sanitize_line(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if ch.is_control() || ch == ' ' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    if max_chars <= 3 {
+        return text.chars().take(max_chars).collect();
+    }
+    let mut out: String = text.chars().take(max_chars - 3).collect();
+    out.push_str("...");
+    out
+}
+
+fn fit_gauge_label(full: String, short: String, ratio: f64, width: u16) -> String {
+    let avail = width as usize;
+    if full.chars().count() <= avail {
+        full
+    } else if short.chars().count() <= avail {
+        short
+    } else {
+        format!("{:.0}%", ratio * 100.0)
+    }
+}
+
+fn kv_line_fit(key: &str, value: impl Into<String>, max_width: u16) -> Line<'static> {
+    let clean = sanitize_line(&value.into());
+    let width = max_width as usize;
+    if width <= 16 {
+        let short = truncate_chars(&format!("{}: {}", key, clean), width);
+        return Line::from(Span::styled(short, Style::default().fg(Color::White)));
+    }
+    let prefix = format!("{:<11}: ", key);
+    let prefix_len = prefix.chars().count();
+    let fitted = truncate_chars(&clean, width.saturating_sub(prefix_len));
+    Line::from(vec![
+        Span::styled(
+            prefix,
+            Style::default()
+                .fg(Color::Gray)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(fitted, Style::default().fg(Color::White)),
+    ])
+}
+
 fn kv_line(key: &str, value: impl Into<String>) -> Line<'static> {
     Line::from(vec![
         Span::styled(
@@ -2102,6 +2298,7 @@ fn usage_ratio(used: u64, total: u64) -> f64 {
     }
 }
 
+#[cfg(test)]
 fn usage_bar(ratio: f64, width: usize) -> String {
     let clamped = ratio.clamp(0.0, 1.0);
     let filled = (clamped * width as f64).round() as usize;
@@ -2500,5 +2697,62 @@ mod tests {
         app.cancel_or_clear_process_filter();
         assert!(app.process_query.is_empty());
         assert!(!app.filtered_processes().is_empty());
+    }
+
+    #[test]
+    fn sanitizes_control_chars_and_truncates_safely() {
+        assert_eq!(
+            super::sanitize_line("  Intel\t(R)\n  Core\r\n  i5  "),
+            "Intel (R) Core i5"
+        );
+        assert_eq!(super::truncate_chars("abcdef", 10), "abcdef");
+        assert_eq!(super::truncate_chars("abcdefghij", 7), "abcd...");
+        assert_eq!(super::truncate_chars("abcdef", 2), "ab");
+        assert_eq!(super::truncate_chars("abcdef", 0), "");
+    }
+
+    #[test]
+    fn renders_cleanly_without_network_sparkline_collision() {
+        let mut app = test_app();
+        app.system.hostname = Some("very-long-macos-hostname-123456789.local".to_string());
+        app.network.interfaces.truncate(1);
+        if let Some(iface) = app.network.interfaces.first_mut() {
+            iface.ip_addresses = vec![
+                "IPv4: 127.0.0.1/8".to_string(),
+                "IPv6: fe80::1234:5678:9abc:def0/64".to_string(),
+            ];
+            app.network_table_state.select(Some(0));
+        }
+
+        // Narrow terminal (no sparkline overlap, long hostname cleanly truncated)
+        let mut narrow = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        narrow.draw(|frame| draw(frame, &mut app)).unwrap();
+        let narrow_text: String = narrow
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(narrow_text.contains("RUSYS"));
+        assert!(!narrow_text.contains("1RX 60s"));
+
+        // Wide terminal (RX 60s sparkline active with explicit 2-column gap)
+        let mut wide = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        wide.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buf = wide.backend().buffer();
+        let rx_row = (0..30).find(|&y| {
+            let line: String = (0..140)
+                .map(|x| buf.content()[y * 140 + x].symbol())
+                .collect();
+            line.contains("RX 60s")
+        });
+        assert!(rx_row.is_some());
+        if let Some(y) = rx_row {
+            let line: String = (0..140)
+                .map(|x| buf.content()[y * 140 + x].symbol())
+                .collect();
+            assert!(line.contains("  RX 60s"));
+        }
     }
 }

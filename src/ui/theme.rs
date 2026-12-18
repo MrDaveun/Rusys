@@ -38,7 +38,7 @@ pub fn panel_block_with_edit(
             .border_type(BorderType::Double)
             .border_style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
             .title(Line::from(Span::styled(
-                format!(" ✎ EDIT: {} ", trimmed),
+                format!(" EDIT: {} ", trimmed),
                 Style::default()
                     .fg(Color::Yellow)
                     .add_modifier(Modifier::REVERSED | Modifier::BOLD),

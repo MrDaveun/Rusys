@@ -12,7 +12,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Rust-2024%20Edition-orange?style=for-the-badge&logo=rust" alt="Rust 2024 Edition" />
-    <img src="https://img.shields.io/badge/Version-v0.5.0-00bcd4?style=for-the-badge" alt="Version v0.5.0" />
+    <img src="https://img.shields.io/badge/Version-v0.5.1-00bcd4?style=for-the-badge" alt="Version v0.5.1" />
     <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="MIT License" />
     <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS-blue?style=for-the-badge" alt="Cross-Platform" />
   </p>
@@ -98,9 +98,13 @@ Rusys/
 │       ├── ci.yml          # Cross-platform check, test, and build workflow
 │       └── release.yml     # Multi-platform release executable packaging
 ├── assets/
+│   ├── Linux/                       # Hicolor PNG icons (16x16–1024x1024) and scalable SVG
+│   ├── Mac/                         # macOS app_icon.icns for Rusys.app bundle
+│   ├── Windows/                     # Windows app_icon.ico embedded into rusys.exe
 │   ├── rusys-dashboard-dark.jpg     # Pure black terminal screenshot (1,017 processes)
 │   ├── rusys-dashboard-desktop.jpg  # Translucent desktop terminal screenshot
 │   └── rusys-logo.webp              # Animated Rusys logo for documentation
+├── build.rs                # Embeds Windows executable icon and version metadata via winresource
 ├── Cargo.toml              # Minimal sysinfo features and size-optimized release profile
 ├── LICENSE
 ├── README.md
@@ -134,7 +138,7 @@ Pre-built release binaries are generated automatically by `.github/workflows/rel
 | **macOS** | Apple Silicon (ARM64) | `aarch64-apple-darwin` | `rusys-macos-arm64.tar.gz` |
 | **macOS** | Intel (x86_64) | `x86_64-apple-darwin` | `rusys-macos-x86_64.tar.gz` |
 
-Download the archive for your platform from the [Releases](../../releases) page, extract the binary, and run `./rusys` (or `rusys.exe` on Windows).
+Download the archive for your platform from the [Releases](../../releases) page, extract the binary, and run `./rusys` (or `rusys.exe` on Windows). Release packages include native app icons: embedded directly inside `rusys.exe` on Windows, bundled as `Rusys.app` (with Terminal launcher) alongside the CLI binary on macOS, and shipped with `rusys.desktop` plus `icons/hicolor/` on Linux.
 
 ## Building from Source
 
