@@ -12,9 +12,9 @@
 
   <p>
     <img src="https://img.shields.io/badge/Rust-2024%20Edition-orange?style=for-the-badge&logo=rust" alt="Rust 2024 Edition" />
-    <img src="https://img.shields.io/badge/Version-v0.5.1-00bcd4?style=for-the-badge" alt="Version v0.5.1" />
+    <img src="https://img.shields.io/badge/Version-v0.5.2-00bcd4?style=for-the-badge" alt="Version v0.5.2" />
     <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="MIT License" />
-    <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS-blue?style=for-the-badge" alt="Cross-Platform" />
+    <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS%20(x86__64%20%26%20ARM64)-blue?style=for-the-badge" alt="Platforms: Linux, Windows, macOS (x86_64 & ARM64)" />
   </p>
 
   <p>
@@ -134,7 +134,9 @@ Pre-built release binaries are generated automatically by `.github/workflows/rel
 | Platform | Architecture | Target Triple | Artifact |
 | :--- | :--- | :--- | :--- |
 | **Linux** | x86_64 (64-bit) | `x86_64-unknown-linux-gnu` | `rusys-linux-x86_64.tar.gz` |
+| **Linux** | ARM64 (aarch64) | `aarch64-unknown-linux-gnu` | `rusys-linux-arm64.tar.gz` |
 | **Windows** | x86_64 (64-bit) | `x86_64-pc-windows-msvc` | `rusys-windows-x86_64.zip` |
+| **Windows** | ARM64 | `aarch64-pc-windows-msvc` | `rusys-windows-arm64.zip` |
 | **macOS** | Apple Silicon (ARM64) | `aarch64-apple-darwin` | `rusys-macos-arm64.tar.gz` |
 | **macOS** | Intel (x86_64) | `x86_64-apple-darwin` | `rusys-macos-x86_64.tar.gz` |
 
