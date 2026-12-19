@@ -14,7 +14,7 @@
     <img src="https://img.shields.io/badge/Rust-2024%20Edition-orange?style=for-the-badge&logo=rust" alt="Rust 2024 Edition" />
     <img src="https://img.shields.io/badge/Version-v0.5.2-00bcd4?style=for-the-badge" alt="Version v0.5.2" />
     <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="MIT License" />
-    <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS%20(x86__64%20%26%20ARM64)-blue?style=for-the-badge" alt="Platforms: Linux, Windows, macOS (x86_64 & ARM64)" />
+    <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS%20(x86__64%20%26%20ARM64)-blue?style=for-the-badge" alt="Platforms: Linux, Windows, macOS, (x86_64 & ARM64)" />
   </p>
 
   <p>
