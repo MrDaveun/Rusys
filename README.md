@@ -162,3 +162,6 @@ cargo build --release
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+> **About the name:** Rusys comes from "Rust + System". This is an independent project, not affiliated with others of the same name. If the name causes you any trouble, please [open an issue](https://github.com/MrDaveun/Rusys/issues) so we can talk.
+
