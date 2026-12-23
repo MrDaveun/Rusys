@@ -28,3 +28,7 @@ Thumbs.db
 *.iml
 .zed/
 *.local
+
+# AI Studio internal metadata
+.aistudio/
+

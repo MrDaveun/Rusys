@@ -44,6 +44,7 @@
       scroll-behavior: smooth;
       background-color: var(--bg);
       color: var(--text);
+      overflow-x: clip;
     }
 
     body {
@@ -517,8 +518,13 @@
       font-variant-numeric: tabular-nums;
     }
 
+    .hero-showcase {
+      min-width: 0;
+    }
+
     .terminal-window {
       position: relative;
+      min-width: 0;
       border-radius: var(--radius-lg);
       padding: 10px;
       background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.02) 100%);
@@ -526,6 +532,16 @@
       box-shadow:
         0 40px 100px -30px rgba(0, 0, 0, 0.9),
         0 0 80px -24px rgba(10, 110, 222, 0.25);
+    }
+
+    .zoom-trigger {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: none;
+      background: transparent;
+      cursor: zoom-in;
+      text-align: left;
     }
 
     .terminal-screen {
@@ -537,18 +553,34 @@
     }
 
     .terminal-screen img {
-      position: absolute;
-      inset: 0;
+      display: block;
       width: 100%;
       height: 100%;
       object-fit: cover;
       object-position: top center;
-      opacity: 0;
-      transition: opacity 0.22s var(--ease-out);
     }
 
-    .terminal-screen img.is-active {
-      opacity: 1;
+    .enlarge-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      font-family: var(--font-body);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background-color: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.14s var(--ease-out), border-color 0.14s var(--ease-out), background-color 0.14s var(--ease-out);
+    }
+
+    .enlarge-btn:hover {
+      color: var(--text);
+      border-color: var(--blue-bright);
+      background-color: var(--surface-elevated);
     }
 
     /* Faixa de provas reais */
@@ -636,6 +668,38 @@
       align-items: start;
     }
 
+    .explorer-sticky {
+      position: sticky;
+      top: 84px;
+      align-self: start;
+      min-width: 0;
+    }
+
+    .explorer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      margin-bottom: 10px;
+    }
+
+    .explorer-active-label {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--gold);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .explorer-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
     .explorer-frame {
       position: relative;
       border-radius: var(--radius-md);
@@ -643,9 +707,17 @@
       background-color: #050608;
       border: 1px solid var(--border-strong);
       box-shadow: 0 28px 60px -28px rgba(0, 0, 0, 0.85);
+      cursor: zoom-in;
     }
 
-    .explorer-frame img {
+    .explorer-stage {
+      position: relative;
+      width: 100%;
+      transform-origin: top left;
+      transition: transform 0.28s var(--ease-out);
+    }
+
+    .explorer-stage img {
       display: block;
       width: 100%;
       height: auto;
@@ -655,8 +727,8 @@
       position: absolute;
       border: 2px solid var(--gold);
       border-radius: 4px;
-      background-color: rgba(229, 185, 76, 0.09);
-      box-shadow: 0 0 0 9999px rgba(7, 8, 11, 0.56);
+      background-color: rgba(229, 185, 76, 0.08);
+      box-shadow: 0 0 0 9999px rgba(7, 8, 11, 0.54);
       pointer-events: none;
       opacity: 0;
       transition:
@@ -671,9 +743,16 @@
       opacity: 1;
     }
 
+    .explorer-frame.is-cropped .focus-box {
+      box-shadow: none;
+      border-width: 1.5px;
+      background-color: transparent;
+    }
+
     .explorer-list {
       display: flex;
       flex-direction: column;
+      min-width: 0;
       border-top: 1px solid var(--border);
     }
 
@@ -779,116 +858,108 @@
       max-width: 58ch;
     }
 
-    /* Mini comparativo de memória dentro do bento */
-    .mem-compare {
-      display: flex;
+    /* Modal de ampliação das capturas */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: none;
       flex-direction: column;
-      gap: 14px;
-      padding-top: 8px;
+      background-color: rgba(4, 5, 8, 0.96);
     }
 
-    .mem-bar-row {
+    .lightbox.is-open {
       display: flex;
-      flex-direction: column;
-      gap: 6px;
     }
 
-    .mem-bar-meta {
+    .lightbox-bar {
       display: flex;
-      align-items: baseline;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
-      font-size: 13px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
 
-    .mem-bar-name {
+    .lightbox-title {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .lightbox-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .lightbox-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 40px;
+      height: 36px;
+      padding: 0 12px;
+      font-family: var(--font-body);
+      font-size: 13px;
       font-weight: 600;
       color: var(--text);
-    }
-
-    .mem-bar-val {
-      font-family: var(--font-mono);
-      font-size: 13px;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-secondary);
-    }
-
-    .mem-track {
-      height: 10px;
-      border-radius: 99px;
-      background-color: rgba(255, 255, 255, 0.06);
-      overflow: hidden;
-    }
-
-    .mem-fill {
-      height: 100%;
-      border-radius: 99px;
-    }
-
-    .mem-fill.rusys {
-      width: 46.4%;
-      background: linear-gradient(90deg, var(--blue) 0%, var(--blue-bright) 100%);
-    }
-
-    .mem-fill.btop {
-      width: 100%;
-      background-color: rgba(255, 255, 255, 0.24);
-    }
-
-    .mem-note {
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-
-    /* Split de prova: Desktop Konsole */
-    .proof-split {
-      display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-      gap: 44px;
-      align-items: center;
-    }
-
-    .proof-media {
-      border-radius: var(--radius-md);
-      overflow: hidden;
+      background-color: var(--surface-elevated);
       border: 1px solid var(--border-strong);
-      background-color: #050608;
-      box-shadow: 0 32px 72px -30px rgba(0, 0, 0, 0.85);
-    }
-
-    .proof-media img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
-
-    .proof-facts {
-      list-style: none;
-      margin: 24px 0 0;
-      padding: 0;
-      border-top: 1px solid var(--border);
-    }
-
-    .proof-facts li {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 16px;
-      padding: 13px 0;
-      border-bottom: 1px solid var(--border);
-      font-size: 14px;
-    }
-
-    .proof-facts .fact-label {
-      color: var(--text-secondary);
-    }
-
-    .proof-facts .fact-value {
-      font-family: var(--font-mono);
-      font-size: 13px;
-      color: var(--text);
-      font-variant-numeric: tabular-nums;
+      border-radius: 6px;
+      cursor: pointer;
       white-space: nowrap;
+      transition: border-color 0.14s var(--ease-out), background-color 0.14s var(--ease-out);
+    }
+
+    .lightbox-btn:hover {
+      border-color: var(--blue-bright);
+    }
+
+    .lightbox-btn.is-active {
+      background-color: var(--blue);
+      border-color: var(--blue-bright);
+    }
+
+    .lightbox-body {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .lightbox-body.is-zoomed {
+      align-items: flex-start;
+      justify-content: flex-start;
+      cursor: zoom-out;
+    }
+
+    .lightbox-img {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      cursor: zoom-in;
+    }
+
+    .lightbox-body.is-zoomed .lightbox-img {
+      max-width: none;
+      max-height: none;
+      width: min(1400px, 260vw);
+      height: auto;
+      cursor: zoom-out;
     }
 
     /* Tabela de atalhos */
@@ -960,6 +1031,7 @@
     }
 
     .install-card {
+      min-width: 0;
       background-color: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
@@ -981,6 +1053,8 @@
     }
 
     .code-block {
+      min-width: 0;
+      max-width: 100%;
       border-radius: var(--radius-sm);
       overflow: hidden;
       background-color: #07090d;
@@ -991,6 +1065,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
       padding: 9px 14px;
       background-color: rgba(255, 255, 255, 0.03);
       border-bottom: 1px solid var(--border);
@@ -1030,6 +1105,7 @@
     .code-pre {
       margin: 0;
       padding: 16px;
+      max-width: 100%;
       overflow-x: auto;
       font-family: var(--font-mono);
       font-size: 13.5px;
@@ -1041,44 +1117,88 @@
       color: var(--text-muted);
     }
 
-    .release-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13.5px;
+    /* Blocos de download por plataforma (sem corte no desktop ou celular) */
+    .platform-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
     }
 
-    .release-table th,
-    .release-table td {
-      padding: 11px 0;
-      text-align: left;
-      border-bottom: 1px solid var(--border);
+    .platform-block {
+      background-color: #07090d;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      min-width: 0;
     }
 
-    .release-table tr:last-child td {
-      border-bottom: none;
-    }
-
-    .release-table th {
-      font-size: 12px;
+    .platform-name {
+      margin: 0 0 10px;
+      font-family: var(--font-display);
+      font-size: 15px;
       font-weight: 600;
-      color: var(--text-muted);
+      color: var(--text);
     }
 
-    .release-table td code {
-      font-family: var(--font-mono);
+    .asset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .asset-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      min-width: 0;
+    }
+
+    .asset-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .asset-arch {
       font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .asset-file {
+      font-family: var(--font-mono);
+      font-size: 12px;
       color: var(--blue-bright);
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
 
-    .release-table td a {
-      display: inline-block;
-      transition: opacity 0.14s var(--ease-out);
+    .dl-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      min-height: 36px;
+      padding: 8px 14px;
+      font-family: var(--font-body);
+      font-size: 13px;
+      font-weight: 600;
+      color: #ffffff;
+      background-color: var(--blue);
+      border: 1px solid rgba(44, 164, 251, 0.45);
+      border-radius: 5px;
+      white-space: nowrap;
+      transition: background-color 0.14s var(--ease-out), border-color 0.14s var(--ease-out);
     }
 
-    .release-table td a:hover {
-      opacity: 0.85;
-      text-decoration: underline;
-      text-decoration-color: var(--blue-bright);
+    .dl-btn:hover {
+      background-color: var(--blue-deep);
+      border-color: var(--blue-bright);
     }
 
     .inline-link {
@@ -1168,7 +1288,7 @@
         stroke-opacity: 0 !important;
       }
 
-      .terminal-screen img,
+      .explorer-stage,
       .focus-box {
         transition: none !important;
       }
@@ -1181,9 +1301,17 @@
       }
 
       .explorer-layout,
-      .proof-split,
       .install-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .explorer-sticky {
+        top: 68px;
+        z-index: 20;
+        background-color: var(--bg);
+        padding: 10px 0 12px;
+        margin: 0 -2px;
+        border-bottom: 1px solid var(--border);
       }
 
       .bento-grid {
@@ -1197,11 +1325,15 @@
 
     @media (max-width: 720px) {
       .container {
-        padding: 0 18px;
+        padding: 0 16px;
       }
 
       .site-header {
         height: 60px;
+      }
+
+      .header-inner {
+        gap: 12px;
       }
 
       .top-nav {
@@ -1222,9 +1354,18 @@
         padding: 64px 0;
       }
 
+      .explorer-sticky {
+        top: 60px;
+      }
+
       .bento-grid,
       .shortcuts-panel {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .bento-card,
+      .install-card {
+        padding: 20px;
       }
 
       .bento-card.span-2 {
@@ -1232,8 +1373,26 @@
       }
 
       .proof-grid {
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 20px;
+      }
+    }
+
+    @media (max-width: 520px) {
+      .asset-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+      }
+
+      .dl-btn {
+        width: 100%;
+        min-height: 44px;
+      }
+
+      .shortcut-row {
+        flex-wrap: wrap;
+        gap: 8px;
       }
     }
 
@@ -1267,8 +1426,8 @@
       <nav class="top-nav" aria-label="Main navigation">
         <a href="#interface" data-i18n="nav.interface">Interface</a>
         <a href="#recursos" data-i18n="nav.features">Features</a>
-        <a href="#comparativo" data-i18n="nav.comparison">Comparison</a>
         <a href="#atalhos" data-i18n="nav.shortcuts">Shortcuts</a>
+        <a href="#instalacao" data-i18n="nav.downloads">Downloads</a>
       </nav>
       <div class="header-actions">
         <div class="lang-switch" role="group" aria-label="Language selector">
@@ -1304,8 +1463,8 @@
           </div>
 
           <h1 class="hero-headline" data-i18n-html="hero.headline">
-            Your entire system.<br>
-            <span class="accent-word">Almost zero memory.</span>
+            Your entire system<br>
+            <span class="accent-word">in under 5 MB</span>
           </h1>
 
           <p class="hero-sub" data-i18n="hero.sub">
@@ -1330,18 +1489,16 @@
 
         <div class="hero-showcase">
           <div class="showcase-toolbar">
-            <div class="segmented" role="tablist" aria-label="Switch screenshot">
-              <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-shot="dark" data-i18n="shot.dark">Dark terminal</button>
-              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-shot="desktop" data-i18n="shot.desktop">Desktop Konsole</button>
-            </div>
-            <span class="showcase-caption" id="shot-caption">1,017 active processes · 3.33 MB RSS</span>
+            <span class="showcase-caption" id="shot-caption" data-i18n="shot.caption.dark">1,017 active processes · 3.33 MB RSS</span>
+            <button class="enlarge-btn" type="button" data-zoom-open="dark" data-i18n="shot.enlarge">Tap to enlarge</button>
           </div>
 
           <div class="terminal-window">
-            <div class="terminal-screen">
-              <img id="shot-dark" class="is-active" src="assets/rusys-dashboard-dark.jpg" alt="Rusys running on a dark terminal monitoring 1,017 processes at 3.33 MB RSS" referrerpolicy="no-referrer">
-              <img id="shot-desktop" src="assets/rusys-dashboard-desktop.jpg" alt="Rusys running on Fedora Konsole alongside btop, using 4.49 MB vs 9.67 MB for btop" referrerpolicy="no-referrer">
-            </div>
+            <button class="zoom-trigger" type="button" data-zoom-open="dark" aria-label="Enlarge Rusys terminal screenshot">
+              <div class="terminal-screen">
+                <img id="shot-dark" src="assets/rusys-dashboard-dark.jpg" alt="Rusys running on a dark terminal monitoring 1,017 processes at 3.33 MB RSS" referrerpolicy="no-referrer">
+              </div>
+            </button>
           </div>
         </div>
       </div>
@@ -1356,8 +1513,8 @@
             <span class="proof-label" data-i18n="proof.1.label">Typical RSS memory footprint at ~1% CPU during continuous monitoring.</span>
           </div>
           <div class="proof-item">
-            <span class="proof-value" data-i18n-html="proof.2.value">4.49 <span class="gold">MB</span></span>
-            <span class="proof-label" data-i18n="proof.2.label">Measured on Konsole alongside btop, which was using 9.67 MB.</span>
+            <span class="proof-value" data-i18n-html="proof.2.value">3.33 <span class="gold">MB</span></span>
+            <span class="proof-label" data-i18n="proof.2.label">RSS measured while tracking 1,017 active processes in real time.</span>
           </div>
           <div class="proof-item">
             <span class="proof-value">60</span>
@@ -1378,14 +1535,28 @@
           <span class="section-kicker" data-i18n="ui.kicker">Interactive interface</span>
           <h2 class="section-title" data-i18n="ui.title">Every panel in its place</h2>
           <p class="section-lead" data-i18n="ui.lead">
-            Select any area below to highlight it directly on the real terminal screenshot and see what Rusys tracks every second.
+            Select any area below to highlight or crop it on the real terminal screenshot. The image stays pinned while you scroll.
           </p>
         </div>
 
         <div class="explorer-layout">
-          <div class="explorer-frame">
-            <img src="assets/rusys-dashboard-dark.jpg" alt="Interactive map of Rusys dashboard panels" referrerpolicy="no-referrer">
-            <div class="focus-box is-visible" id="focus-box" style="left: 0.9%; top: 6.1%; width: 27.2%; height: 19.6%;" aria-hidden="true"></div>
+          <div class="explorer-sticky">
+            <div class="explorer-toolbar">
+              <span class="explorer-active-label" id="explorer-active-label">System</span>
+              <div class="explorer-controls">
+                <div class="segmented" role="group" aria-label="Screenshot view mode">
+                  <button class="seg-btn is-active" type="button" data-view="full" data-i18n="ui.viewFull">Full</button>
+                  <button class="seg-btn" type="button" data-view="crop" data-i18n="ui.viewCrop">Crop</button>
+                </div>
+                <button class="enlarge-btn" type="button" data-zoom-open="dark" data-i18n="shot.enlargeShort">Enlarge</button>
+              </div>
+            </div>
+            <div class="explorer-frame" id="explorer-frame" role="button" tabindex="0" aria-label="Enlarge Rusys interface screenshot">
+              <div class="explorer-stage" id="explorer-stage">
+                <img src="assets/rusys-dashboard-dark.jpg" alt="Interactive map of Rusys dashboard panels" referrerpolicy="no-referrer">
+                <div class="focus-box is-visible" id="focus-box" style="left: 0.9%; top: 6.1%; width: 27.2%; height: 19.6%;" aria-hidden="true"></div>
+              </div>
+            </div>
           </div>
 
           <div class="explorer-list" role="tablist" aria-label="Interface panels">
@@ -1464,27 +1635,10 @@
           <article class="bento-card span-2">
             <div>
               <span class="bento-index" data-i18n="feat.1.idx">01. Memory footprint</span>
-              <h3 data-i18n="feat.1.title">Less than half the RAM of heavier monitors</h3>
+              <h3 data-i18n="feat.1.title">Ultra-light even with 1,000+ active processes</h3>
               <p data-i18n="feat.1.desc">
-                Only the visible slice of the process table is rendered per frame, sparkline buffers are reused, and static host metadata is collected once at startup.
+                Only the visible slice of the process table is rendered per frame, sparkline buffers are reused, and static host metadata is collected once at startup — keeping RSS typically between 1.5 and 4.5 MB.
               </p>
-            </div>
-            <div class="mem-compare" aria-label="Real memory comparison from the Fedora Konsole capture">
-              <div class="mem-bar-row">
-                <div class="mem-bar-meta">
-                  <span class="mem-bar-name">Rusys</span>
-                  <span class="mem-bar-val" data-i18n="feat.1.rusys">4.49 MB</span>
-                </div>
-                <div class="mem-track"><div class="mem-fill rusys"></div></div>
-              </div>
-              <div class="mem-bar-row">
-                <div class="mem-bar-meta">
-                  <span class="mem-bar-name" data-i18n="feat.1.btopName">btop (same Konsole session)</span>
-                  <span class="mem-bar-val" data-i18n="feat.1.btopVal">9.67 MB</span>
-                </div>
-                <div class="mem-track"><div class="mem-fill btop"></div></div>
-              </div>
-              <span class="mem-note" data-i18n="feat.1.note">Values visible directly inside the process list of the real Fedora Konsole capture below.</span>
             </div>
           </article>
 
@@ -1517,47 +1671,6 @@
               </p>
             </div>
           </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Real visual comparison -->
-    <section class="section" id="comparativo">
-      <div class="container">
-        <div class="proof-split">
-          <div class="proof-media">
-            <img src="assets/rusys-dashboard-desktop.jpg" alt="Rusys running side by side with btop on Fedora Konsole" referrerpolicy="no-referrer">
-          </div>
-
-          <div>
-            <span class="section-kicker" data-i18n="cmp.kicker">Real proof</span>
-            <h2 class="section-title" data-i18n="cmp.title">Measured in daily use, not on a slide</h2>
-            <p class="section-lead" data-i18n="cmp.lead">
-              In the capture alongside, Rusys and btop run simultaneously in two tabs of the same Konsole session on Fedora. The process list shows the difference side by side.
-            </p>
-            <ul class="proof-facts">
-              <li>
-                <span class="fact-label" data-i18n="cmp.f1">Capture environment</span>
-                <span class="fact-value">Fedora · x86_64 · 6 cores</span>
-              </li>
-              <li>
-                <span class="fact-label" data-i18n="cmp.f2">Active processes</span>
-                <span class="fact-value">379</span>
-              </li>
-              <li>
-                <span class="fact-label" data-i18n="cmp.f3">Rusys memory</span>
-                <span class="fact-value" style="color: var(--blue-bright);" data-i18n="cmp.f3v">4.49 MB</span>
-              </li>
-              <li>
-                <span class="fact-label" data-i18n="cmp.f4">btop memory</span>
-                <span class="fact-value" data-i18n="cmp.f4v">9.67 MB</span>
-              </li>
-              <li>
-                <span class="fact-label" data-i18n="cmp.f5">Dark terminal capture</span>
-                <span class="fact-value" style="color: var(--gold);" data-i18n="cmp.f5v">3.33 MB (1,017 procs)</span>
-              </li>
-            </ul>
-          </div>
         </div>
       </div>
     </section>
@@ -1689,47 +1802,67 @@ cargo build --release</code></pre>
               <p class="install-card-sub" data-i18n-html="inst.bin.sub">Download the latest release for your platform and run <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">./rusys</code> (or <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">rusys.exe</code>).</p>
             </div>
 
-            <table class="release-table">
-              <thead>
-                <tr>
-                  <th data-i18n="inst.th.os">Platform</th>
-                  <th data-i18n="inst.th.arch">Architecture</th>
-                  <th data-i18n="inst.th.pkg">Package</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Linux</td>
-                  <td>x86_64</td>
-                  <td><a href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-linux-x86_64.tar.gz" target="_blank" rel="noopener noreferrer"><code>rusys-linux-x86_64.tar.gz</code></a></td>
-                </tr>
-                <tr>
-                  <td>Linux</td>
-                  <td>ARM64</td>
-                  <td><a href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-linux-arm64.tar.gz" target="_blank" rel="noopener noreferrer"><code>rusys-linux-arm64.tar.gz</code></a></td>
-                </tr>
-                <tr>
-                  <td>Windows</td>
-                  <td>x86_64</td>
-                  <td><a href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-windows-x86_64.zip" target="_blank" rel="noopener noreferrer"><code>rusys-windows-x86_64.zip</code></a></td>
-                </tr>
-                <tr>
-                  <td>Windows</td>
-                  <td>ARM64</td>
-                  <td><a href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-windows-arm64.zip" target="_blank" rel="noopener noreferrer"><code>rusys-windows-arm64.zip</code></a></td>
-                </tr>
-                <tr>
-                  <td>macOS</td>
-                  <td>ARM64</td>
-                  <td><a href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-macos-arm64.tar.gz" target="_blank" rel="noopener noreferrer"><code>rusys-macos-arm64.tar.gz</code></a></td>
-                </tr>
-                <tr>
-                  <td>macOS</td>
-                  <td>x86_64</td>
-                  <td><a href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-macos-x86_64.tar.gz" target="_blank" rel="noopener noreferrer"><code>rusys-macos-x86_64.tar.gz</code></a></td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="platform-groups">
+              <div class="platform-block">
+                <h4 class="platform-name">Linux</h4>
+                <div class="asset-list">
+                  <div class="asset-row">
+                    <div class="asset-info">
+                      <span class="asset-arch">x86_64</span>
+                      <code class="asset-file">rusys-linux-x86_64.tar.gz</code>
+                    </div>
+                    <a class="dl-btn" href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-linux-x86_64.tar.gz" target="_blank" rel="noopener noreferrer" data-i18n="nav.download">Download</a>
+                  </div>
+                  <div class="asset-row">
+                    <div class="asset-info">
+                      <span class="asset-arch">ARM64</span>
+                      <code class="asset-file">rusys-linux-arm64.tar.gz</code>
+                    </div>
+                    <a class="dl-btn" href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-linux-arm64.tar.gz" target="_blank" rel="noopener noreferrer" data-i18n="nav.download">Download</a>
+                  </div>
+                </div>
+              </div>
+
+              <div class="platform-block">
+                <h4 class="platform-name">Windows</h4>
+                <div class="asset-list">
+                  <div class="asset-row">
+                    <div class="asset-info">
+                      <span class="asset-arch">x86_64</span>
+                      <code class="asset-file">rusys-windows-x86_64.zip</code>
+                    </div>
+                    <a class="dl-btn" href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-windows-x86_64.zip" target="_blank" rel="noopener noreferrer" data-i18n="nav.download">Download</a>
+                  </div>
+                  <div class="asset-row">
+                    <div class="asset-info">
+                      <span class="asset-arch">ARM64</span>
+                      <code class="asset-file">rusys-windows-arm64.zip</code>
+                    </div>
+                    <a class="dl-btn" href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-windows-arm64.zip" target="_blank" rel="noopener noreferrer" data-i18n="nav.download">Download</a>
+                  </div>
+                </div>
+              </div>
+
+              <div class="platform-block">
+                <h4 class="platform-name">macOS</h4>
+                <div class="asset-list">
+                  <div class="asset-row">
+                    <div class="asset-info">
+                      <span class="asset-arch">ARM64</span>
+                      <code class="asset-file">rusys-macos-arm64.tar.gz</code>
+                    </div>
+                    <a class="dl-btn" href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-macos-arm64.tar.gz" target="_blank" rel="noopener noreferrer" data-i18n="nav.download">Download</a>
+                  </div>
+                  <div class="asset-row">
+                    <div class="asset-info">
+                      <span class="asset-arch">x86_64</span>
+                      <code class="asset-file">rusys-macos-x86_64.tar.gz</code>
+                    </div>
+                    <a class="dl-btn" href="https://github.com/MrDaveun/Rusys/releases/latest/download/rusys-macos-x86_64.tar.gz" target="_blank" rel="noopener noreferrer" data-i18n="nav.download">Download</a>
+                  </div>
+                </div>
+              </div>
+            </div>
 
             <p class="install-footnote">
               <span data-i18n="inst.allLabel">All releases:</span> <a class="inline-link" href="https://github.com/MrDaveun/Rusys/releases/latest" target="_blank" rel="noopener noreferrer">releases/latest</a>
@@ -1755,6 +1888,19 @@ cargo build --release</code></pre>
       </nav>
     </div>
   </footer>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Enlarged terminal screenshot">
+    <div class="lightbox-bar">
+      <span class="lightbox-title" id="lightbox-title" data-i18n="shot.caption.dark">1,017 active processes · 3.33 MB RSS</span>
+      <div class="lightbox-actions">
+        <button class="lightbox-btn" type="button" id="lightbox-zoom" data-i18n="zoom.in">Zoom 100%</button>
+        <button class="lightbox-btn" type="button" id="lightbox-close" aria-label="Close">×</button>
+      </div>
+    </div>
+    <div class="lightbox-body" id="lightbox-body">
+      <img class="lightbox-img" id="lightbox-img" src="assets/rusys-dashboard-dark.jpg" alt="Rusys terminal screenshot enlarged" referrerpolicy="no-referrer">
+    </div>
+  </div>
 
   <script>
     (function () {
@@ -1788,44 +1934,44 @@ cargo build --release</code></pre>
         }
       }
 
-      // 3. Screenshot switcher
-      var shotButtons = document.querySelectorAll("[data-shot]");
-      var shotDark = document.getElementById("shot-dark");
-      var shotDesktop = document.getElementById("shot-desktop");
-      var shotCaption = document.getElementById("shot-caption");
-      var currentShot = "dark";
+      // 3. Language & i18n
       var currentLang = "en";
+      var currentArea = "system";
+      var currentView = "full";
 
       var i18n = {
         en: {
           "html.lang": "en",
-          "page.title": "Rusys — Real-time terminal system monitor",
+          "page.title": "Rusys — Your entire system in under 5 MB",
           "page.desc": "Rusys is a lightweight real-time terminal system monitor written in Rust for Linux, Windows, and macOS, typically using 1.5–4.5 MB RSS.",
           "nav.interface": "Interface",
           "nav.features": "Features",
-          "nav.comparison": "Comparison",
           "nav.shortcuts": "Shortcuts",
+          "nav.downloads": "Downloads",
           "nav.download": "Download",
-          "hero.headline": 'Your entire system.<br><span class="accent-word">Almost zero memory.</span>',
+          "hero.headline": 'Your entire system<br><span class="accent-word">in under 5 MB</span>',
           "hero.sub": "Rusys is a real-time terminal system monitor written in Rust. Track CPU, cores, RAM, storage, network, and processes in a clean, responsive TUI.",
           "hero.cta": "Download Rusys",
           "hero.github": "View on GitHub",
           "meta.license": "MIT License",
           "meta.platforms": "Linux, Windows, and macOS",
           "meta.arch": "x86_64 & ARM64",
-          "shot.dark": "Dark terminal",
-          "shot.desktop": "Desktop Konsole",
           "shot.caption.dark": "1,017 active processes · 3.33 MB RSS",
-          "shot.caption.desktop": "Fedora Konsole · Rusys 4.49 MB vs. btop 9.67 MB",
+          "shot.enlarge": "Tap to enlarge",
+          "shot.enlargeShort": "Enlarge",
+          "zoom.in": "Zoom 100%",
+          "zoom.fit": "Fit screen",
           "proof.1.value": '1.5–4.5 <span class="unit">MB</span>',
           "proof.1.label": "Typical RSS memory footprint at ~1% CPU during continuous monitoring.",
-          "proof.2.value": '4.49 <span class="gold">MB</span>',
-          "proof.2.label": "Measured on Konsole alongside btop, which was using 9.67 MB.",
+          "proof.2.value": '3.33 <span class="gold">MB</span>',
+          "proof.2.label": "RSS measured while tracking 1,017 active processes in real time.",
           "proof.3.label": "Local ring-buffer samples for CPU, network, and per-PID charts.",
           "proof.4.label": "Pre-built archives covering Linux, Windows, and macOS on x86_64 and ARM64.",
           "ui.kicker": "Interactive interface",
           "ui.title": "Every panel in its place",
-          "ui.lead": "Select any area below to highlight it directly on the real terminal screenshot and see what Rusys tracks every second.",
+          "ui.lead": "Select any area below to highlight or crop it on the real terminal screenshot. The image stays pinned while you scroll.",
+          "ui.viewFull": "Full",
+          "ui.viewCrop": "Crop",
           "ui.header.title": "Top bar",
           "ui.header.key": "Summary",
           "ui.header.desc": "Shows hostname, OS, total CPU usage, swap status, and process count.",
@@ -1842,12 +1988,8 @@ cargo build --release</code></pre>
           "feat.title": "Built to stay out of the way of what you measure",
           "feat.lead": "Written in Rust (2024 Edition) with Ratatui, Crossterm, and minimal Sysinfo features, compiled with a size-optimized release profile.",
           "feat.1.idx": "01. Memory footprint",
-          "feat.1.title": "Less than half the RAM of heavier monitors",
-          "feat.1.desc": "Only the visible slice of the process table is rendered per frame, sparkline buffers are reused, and static host metadata is collected once at startup.",
-          "feat.1.rusys": "4.49 MB",
-          "feat.1.btopName": "btop (same Konsole session)",
-          "feat.1.btopVal": "9.67 MB",
-          "feat.1.note": "Values visible directly inside the process list of the real Fedora Konsole capture below.",
+          "feat.1.title": "Ultra-light even with 1,000+ active processes",
+          "feat.1.desc": "Only the visible slice of the process table is rendered per frame, sparkline buffers are reused, and static host metadata is collected once at startup — keeping RSS typically between 1.5 and 4.5 MB.",
           "feat.2.idx": "02. Custom layout",
           "feat.2.title": "Arrange the dashboard with <kbd>e</kbd>",
           "feat.2.desc": 'Show, hide, or swap any of the 6 panels across dashboard zones with automatic reflow. Changes auto-save locally to <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.',
@@ -1857,17 +1999,6 @@ cargo build --release</code></pre>
           "feat.4.idx": "04. Privacy & focus",
           "feat.4.title": "100% local, zero telemetry, terminal-native colors",
           "feat.4.desc": "Every metric is read straight from the OS strictly for on-screen display — never logged or sent over any network. Native ANSI styling keeps text readable on both dark and light terminal themes.",
-          "cmp.kicker": "Real proof",
-          "cmp.title": "Measured in daily use, not on a slide",
-          "cmp.lead": "In the capture alongside, Rusys and btop run simultaneously in two tabs of the same Konsole session on Fedora. The process list shows the difference side by side.",
-          "cmp.f1": "Capture environment",
-          "cmp.f2": "Active processes",
-          "cmp.f3": "Rusys memory",
-          "cmp.f3v": "4.49 MB",
-          "cmp.f4": "btop memory",
-          "cmp.f4v": "9.67 MB",
-          "cmp.f5": "Dark terminal capture",
-          "cmp.f5v": "3.33 MB (1,017 procs)",
           "keys.kicker": "Keyboard control",
           "keys.title": "Everything one key away",
           "keys.tabNav": "Navigation",
@@ -1900,41 +2031,41 @@ cargo build --release</code></pre>
           "inst.repoLabel": "Source code:",
           "inst.bin.title": "Pre-built binaries",
           "inst.bin.sub": 'Download the latest release for your platform and run <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">./rusys</code> (or <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">rusys.exe</code>).',
-          "inst.th.os": "Platform",
-          "inst.th.arch": "Architecture",
-          "inst.th.pkg": "Package",
           "inst.allLabel": "All releases:",
           "footer.meta": "v0.5.2 · MIT License · Ratatui, Crossterm, and Sysinfo"
         },
         pt: {
           "html.lang": "pt-BR",
-          "page.title": "Rusys — Monitor de sistema em tempo real para o terminal",
+          "page.title": "Rusys — Todo o seu sistema em menos de 5 MB",
           "page.desc": "Rusys é um monitor de sistema leve em tempo real escrito em Rust para Linux, Windows e macOS, com consumo típico de 1,5 a 4,5 MB de RAM.",
           "nav.interface": "Interface",
           "nav.features": "Recursos",
-          "nav.comparison": "Comparativo",
           "nav.shortcuts": "Atalhos",
+          "nav.downloads": "Downloads",
           "nav.download": "Baixar",
-          "hero.headline": 'Todo o seu sistema.<br><span class="accent-word">Quase zero memória.</span>',
+          "hero.headline": 'Todo o seu sistema<br><span class="accent-word">em menos de 5 MB</span>',
           "hero.sub": "Rusys é um monitor de sistema em tempo real para o terminal, escrito em Rust. Acompanhe CPU, núcleos, RAM, armazenamento, rede e processos em uma interface limpa e responsiva.",
           "hero.cta": "Baixar Rusys",
           "hero.github": "Ver no GitHub",
           "meta.license": "Licença MIT",
           "meta.platforms": "Linux, Windows e macOS",
           "meta.arch": "x86_64 e ARM64",
-          "shot.dark": "Terminal escuro",
-          "shot.desktop": "Desktop Konsole",
           "shot.caption.dark": "1.017 processos ativos · 3,33 MB RSS",
-          "shot.caption.desktop": "Fedora Konsole · Rusys 4,49 MB vs. btop 9,67 MB",
+          "shot.enlarge": "Toque para ampliar",
+          "shot.enlargeShort": "Ampliar",
+          "zoom.in": "Zoom 100%",
+          "zoom.fit": "Ajustar tela",
           "proof.1.value": '1,5–4,5 <span class="unit">MB</span>',
           "proof.1.label": "Uso típico de memória RSS com ~1% de CPU em execução contínua.",
-          "proof.2.value": '4,49 <span class="gold">MB</span>',
-          "proof.2.label": "Medido no Konsole ao lado do btop, que ocupava 9,67 MB.",
+          "proof.2.value": '3,33 <span class="gold">MB</span>',
+          "proof.2.label": "RSS medido monitorando 1.017 processos ativos em tempo real.",
           "proof.3.label": "Amostras locais em buffer circular para gráficos de CPU, rede e PIDs.",
           "proof.4.label": "Pacotes prontos cobrindo Linux, Windows e macOS em x86_64 e ARM64.",
           "ui.kicker": "Interface interativa",
           "ui.title": "Cada painel no lugar certo",
-          "ui.lead": "Selecione qualquer área abaixo para destacá-la diretamente na captura real do terminal e ver o que o Rusys acompanha a cada segundo.",
+          "ui.lead": "Selecione qualquer área abaixo para destacar ou recortar na captura real do terminal. A imagem fica fixa enquanto você rola.",
+          "ui.viewFull": "Inteira",
+          "ui.viewCrop": "Recorte",
           "ui.header.title": "Barra superior",
           "ui.header.key": "Resumo",
           "ui.header.desc": "Exibe host, sistema operacional, uso total de CPU, estado do swap e total de processos.",
@@ -1951,12 +2082,8 @@ cargo build --release</code></pre>
           "feat.title": "Projetado para não atrapalhar o que você está medindo",
           "feat.lead": "Construído em Rust (Edição 2024) com Ratatui, Crossterm e recursos mínimos do Sysinfo, compilado em modo release otimizado por tamanho.",
           "feat.1.idx": "01. Pegada de memória",
-          "feat.1.title": "Menos da metade da RAM de monitores mais pesados",
-          "feat.1.desc": "Apenas a fatia visível da tabela de processos é renderizada por quadro, os buffers de sparkline são reaproveitados e os metadados estáticos do sistema são lidos uma única vez na inicialização.",
-          "feat.1.rusys": "4,49 MB",
-          "feat.1.btopName": "btop (mesma sessão Konsole)",
-          "feat.1.btopVal": "9,67 MB",
-          "feat.1.note": "Valores visíveis diretamente na lista de processos da captura real em Fedora Konsole abaixo.",
+          "feat.1.title": "Ultraleve mesmo com 1.000+ processos ativos",
+          "feat.1.desc": "Apenas a fatia visível da tabela de processos é renderizada por quadro, os buffers de sparkline são reaproveitados e os metadados estáticos são lidos uma única vez — mantendo o RSS entre 1,5 e 4,5 MB.",
           "feat.2.idx": "02. Layout personalizável",
           "feat.2.title": "Monte a tela do seu jeito com <kbd>e</kbd>",
           "feat.2.desc": 'Oculte, exiba ou troque qualquer um dos 6 painéis entre as zonas do painel com rearranjo automático. Suas escolhas ficam salvas localmente em <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.',
@@ -1966,17 +2093,6 @@ cargo build --release</code></pre>
           "feat.4.idx": "04. Privacidade e foco",
           "feat.4.title": "100% local, sem telemetria e adaptável ao seu terminal",
           "feat.4.desc": "Toda métrica é lida diretamente do sistema operacional apenas para exibição em tela — nada é gravado em logs nem enviado pela rede. As cores usam a paleta ANSI nativa do terminal para manter boa leitura tanto em temas escuros quanto claros.",
-          "cmp.kicker": "Prova real",
-          "cmp.title": "Medido no dia a dia, não em slide",
-          "cmp.lead": "Na captura ao lado, Rusys e btop rodam simultaneamente em duas abas do mesmo Konsole no Fedora. O próprio painel de processos registra a diferença lado a lado.",
-          "cmp.f1": "Ambiente da captura",
-          "cmp.f2": "Processos ativos",
-          "cmp.f3": "Memória do Rusys",
-          "cmp.f3v": "4,49 MB",
-          "cmp.f4": "Memória do btop",
-          "cmp.f4v": "9,67 MB",
-          "cmp.f5": "Captura em terminal preto",
-          "cmp.f5v": "3,33 MB (1.017 procs)",
           "keys.kicker": "Controle pelo teclado",
           "keys.title": "Tudo a uma tecla de distância",
           "keys.tabNav": "Navegação",
@@ -2009,22 +2125,149 @@ cargo build --release</code></pre>
           "inst.repoLabel": "Código-fonte:",
           "inst.bin.title": "Binários pré-compilados",
           "inst.bin.sub": 'Baixe a versão mais recente para sua plataforma e execute <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">./rusys</code> (ou <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">rusys.exe</code>).',
-          "inst.th.os": "Sistema",
-          "inst.th.arch": "Arquitetura",
-          "inst.th.pkg": "Pacote",
           "inst.allLabel": "Todas as versões:",
           "footer.meta": "v0.5.2 · Licença MIT · Ratatui, Crossterm e Sysinfo"
         }
       };
 
       var langButtons = document.querySelectorAll("[data-lang]");
+      var explorerFrame = document.getElementById("explorer-frame");
+      var explorerStage = document.getElementById("explorer-stage");
+      var explorerLabel = document.getElementById("explorer-active-label");
+      var focusBox = document.getElementById("focus-box");
+      var panelButtons = document.querySelectorAll("[data-area]");
+      var viewButtons = document.querySelectorAll("[data-view]");
 
-      function updateShotCaption() {
-        var dict = i18n[currentLang];
-        if (shotCaption && dict) {
-          shotCaption.textContent = currentShot === "desktop" ? dict["shot.caption.desktop"] : dict["shot.caption.dark"];
+      var areas = {
+        header:    { left: 0.9,  top: 1.0,  width: 98.2, height: 4.1,  label: function () { return i18n[currentLang]["ui.header.title"]; } },
+        system:    { left: 0.9,  top: 6.1,  width: 27.2, height: 19.6, label: function () { return "System"; } },
+        hardware:  { left: 28.9, top: 6.1,  width: 40.3, height: 19.6, label: function () { return "Hardware"; } },
+        cores:     { left: 70.0, top: 6.1,  width: 29.1, height: 19.6, label: function () { return "CPU Cores"; } },
+        processes: { left: 0.9,  top: 26.6, width: 48.6, height: 69.0, label: function () { return "Processes"; } },
+        storage:   { left: 50.3, top: 26.6, width: 48.8, height: 32.8, label: function () { return "Storage"; } },
+        network:   { left: 50.3, top: 60.2, width: 48.8, height: 35.4, label: function () { return "Network"; } }
+      };
+
+      function updateExplorerView() {
+        var rect = areas[currentArea];
+        if (!rect || !focusBox || !explorerStage || !explorerFrame) {
+          return;
+        }
+        focusBox.style.left = rect.left + "%";
+        focusBox.style.top = rect.top + "%";
+        focusBox.style.width = rect.width + "%";
+        focusBox.style.height = rect.height + "%";
+        focusBox.classList.add("is-visible");
+
+        if (explorerLabel) {
+          explorerLabel.textContent = rect.label();
+        }
+
+        if (currentView === "crop") {
+          explorerFrame.classList.add("is-cropped");
+          var pad = 2.0;
+          var x = Math.max(0, rect.left - pad);
+          var y = Math.max(0, rect.top - pad);
+          var w = Math.min(100 - x, rect.width + pad * 2);
+          var h = Math.min(100 - y, rect.height + pad * 2);
+          var scale = Math.min(2.6, Math.min(100 / w, 100 / h));
+          var centerX = x + w / 2;
+          var centerY = y + h / 2;
+          var tx = 50 - centerX * scale;
+          var ty = 50 - centerY * scale;
+          var minTx = 100 - 100 * scale;
+          var minTy = 100 - 100 * scale;
+          tx = Math.max(minTx, Math.min(0, tx));
+          ty = Math.max(minTy, Math.min(0, ty));
+          explorerStage.style.transform = "translate(" + tx + "%, " + ty + "%) scale(" + scale + ")";
+        } else {
+          explorerFrame.classList.remove("is-cropped");
+          explorerStage.style.transform = "none";
         }
       }
+
+      var lightbox = document.getElementById("lightbox");
+      var lightboxBody = document.getElementById("lightbox-body");
+      var lightboxZoom = document.getElementById("lightbox-zoom");
+      var lightboxClose = document.getElementById("lightbox-close");
+      var lightboxImg = document.getElementById("lightbox-img");
+      var isZoomed = false;
+
+      function syncZoomButton() {
+        if (!lightboxZoom) {
+          return;
+        }
+        var dict = i18n[currentLang];
+        lightboxZoom.textContent = isZoomed ? dict["zoom.fit"] : dict["zoom.in"];
+        lightboxZoom.classList.toggle("is-active", isZoomed);
+      }
+
+      function openLightbox() {
+        if (!lightbox) {
+          return;
+        }
+        isZoomed = false;
+        if (lightboxBody) {
+          lightboxBody.classList.remove("is-zoomed");
+        }
+        syncZoomButton();
+        lightbox.classList.add("is-open");
+        document.body.style.overflow = "hidden";
+      }
+
+      function closeLightbox() {
+        if (!lightbox) {
+          return;
+        }
+        lightbox.classList.remove("is-open");
+        document.body.style.overflow = "";
+      }
+
+      function toggleLightboxZoom() {
+        isZoomed = !isZoomed;
+        if (lightboxBody) {
+          lightboxBody.classList.toggle("is-zoomed", isZoomed);
+        }
+        syncZoomButton();
+      }
+
+      var zoomOpeners = document.querySelectorAll("[data-zoom-open]");
+      for (var z = 0; z < zoomOpeners.length; z++) {
+        zoomOpeners[z].addEventListener("click", openLightbox);
+      }
+      if (explorerFrame) {
+        explorerFrame.addEventListener("click", openLightbox);
+        explorerFrame.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openLightbox();
+          }
+        });
+      }
+      if (lightboxClose) {
+        lightboxClose.addEventListener("click", closeLightbox);
+      }
+      if (lightboxZoom) {
+        lightboxZoom.addEventListener("click", toggleLightboxZoom);
+      }
+      if (lightboxImg) {
+        lightboxImg.addEventListener("click", function (e) {
+          e.stopPropagation();
+          toggleLightboxZoom();
+        });
+      }
+      if (lightboxBody) {
+        lightboxBody.addEventListener("click", function (e) {
+          if (e.target === lightboxBody) {
+            closeLightbox();
+          }
+        });
+      }
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && lightbox && lightbox.classList.contains("is-open")) {
+          closeLightbox();
+        }
+      });
 
       function applyLang(lang) {
         if (!i18n[lang]) {
@@ -2061,7 +2304,8 @@ cargo build --release</code></pre>
           langButtons[lb].setAttribute("aria-pressed", isActive ? "true" : "false");
         }
 
-        updateShotCaption();
+        updateExplorerView();
+        syncZoomButton();
         try {
           window.localStorage.setItem("rusys-lang", lang);
         } catch (err) {
@@ -2084,50 +2328,27 @@ cargo build --release</code></pre>
         // ignore storage errors
       }
 
-      for (var s = 0; s < shotButtons.length; s++) {
-        shotButtons[s].addEventListener("click", function () {
-          currentShot = this.getAttribute("data-shot");
-          for (var k = 0; k < shotButtons.length; k++) {
-            var active = shotButtons[k] === this;
-            shotButtons[k].classList.toggle("is-active", active);
-            shotButtons[k].setAttribute("aria-selected", active ? "true" : "false");
-          }
-          if (shotDark && shotDesktop) {
-            shotDark.classList.toggle("is-active", currentShot === "dark");
-            shotDesktop.classList.toggle("is-active", currentShot === "desktop");
-          }
-          updateShotCaption();
-        });
-      }
-
-      // 4. Interactive panel explorer
-      var focusBox = document.getElementById("focus-box");
-      var panelButtons = document.querySelectorAll("[data-area]");
-      var areas = {
-        header:    { left: "0.9%",  top: "1.0%",  width: "98.2%", height: "4.1%" },
-        system:    { left: "0.9%",  top: "6.1%",  width: "27.2%", height: "19.6%" },
-        hardware:  { left: "28.9%", top: "6.1%",  width: "40.3%", height: "19.6%" },
-        cores:     { left: "70.0%", top: "6.1%",  width: "29.1%", height: "19.6%" },
-        processes: { left: "0.9%",  top: "26.6%", width: "48.6%", height: "69.0%" },
-        storage:   { left: "50.3%", top: "26.6%", width: "48.8%", height: "32.8%" },
-        network:   { left: "50.3%", top: "60.2%", width: "48.8%", height: "35.4%" }
-      };
-
       for (var p = 0; p < panelButtons.length; p++) {
         panelButtons[p].addEventListener("click", function () {
           var key = this.getAttribute("data-area");
-          var rect = areas[key];
-          if (!rect || !focusBox) {
+          if (!areas[key]) {
             return;
           }
+          currentArea = key;
           for (var j = 0; j < panelButtons.length; j++) {
             panelButtons[j].classList.toggle("is-active", panelButtons[j] === this);
           }
-          focusBox.style.left = rect.left;
-          focusBox.style.top = rect.top;
-          focusBox.style.width = rect.width;
-          focusBox.style.height = rect.height;
-          focusBox.classList.add("is-visible");
+          updateExplorerView();
+        });
+      }
+
+      for (var v = 0; v < viewButtons.length; v++) {
+        viewButtons[v].addEventListener("click", function () {
+          currentView = this.getAttribute("data-view");
+          for (var j = 0; j < viewButtons.length; j++) {
+            viewButtons[j].classList.toggle("is-active", viewButtons[j] === this);
+          }
+          updateExplorerView();
         });
       }
 
