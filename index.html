@@ -1263,31 +1263,6 @@
       color: var(--text);
     }
 
-    .footer-note {
-      margin: 24px 0 0;
-      padding: 4px 0 4px 14px;
-      max-width: 68ch;
-      border-left: 3px solid var(--border-strong);
-      font-size: 13px;
-      line-height: 1.6;
-      color: var(--text-muted);
-    }
-
-    .footer-note strong {
-      color: var(--text-secondary);
-      font-weight: 600;
-    }
-
-    .footer-note a {
-      color: var(--blue-bright);
-      text-decoration: underline;
-      text-underline-offset: 2px;
-    }
-
-    .footer-note a:hover {
-      color: var(--text);
-    }
-
     /* Reduced motion */
     @media (prefers-reduced-motion: reduce) {
       html {
@@ -1899,23 +1874,18 @@ cargo build --release</code></pre>
   </main>
 
   <footer class="site-footer">
-    <div class="container">
-      <div class="footer-inner">
-        <div class="footer-brand">
-          <strong>Rusys</strong>
-          <span data-i18n="footer.meta">v0.5.2 · MIT License · Ratatui, Crossterm, and Sysinfo</span>
-        </div>
-        <nav class="footer-nav" aria-label="Footer links">
-          <a href="#interface" data-i18n="nav.interface">Interface</a>
-          <a href="#recursos" data-i18n="nav.features">Features</a>
-          <a href="#atalhos" data-i18n="nav.shortcuts">Shortcuts</a>
-          <a href="https://github.com/MrDaveun/Rusys" target="_blank" rel="noopener noreferrer">GitHub</a>
-          <a href="https://github.com/MrDaveun/Rusys/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
-        </nav>
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>Rusys</strong>
+        <span data-i18n="footer.meta">v0.5.2 · MIT License · Ratatui, Crossterm, and Sysinfo</span>
       </div>
-      <blockquote class="footer-note" data-i18n-html="footer.nameNote">
-        <strong>About the name:</strong> Rusys comes from "Rust + System". This is an independent project, not affiliated with others of the same name. If the name causes you any trouble, please <a href="https://github.com/MrDaveun/Rusys/issues" target="_blank" rel="noopener noreferrer">open an issue</a> so we can talk.
-      </blockquote>
+      <nav class="footer-nav" aria-label="Footer links">
+        <a href="#interface" data-i18n="nav.interface">Interface</a>
+        <a href="#recursos" data-i18n="nav.features">Features</a>
+        <a href="#atalhos" data-i18n="nav.shortcuts">Shortcuts</a>
+        <a href="https://github.com/MrDaveun/Rusys" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/MrDaveun/Rusys/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+      </nav>
     </div>
   </footer>
 
@@ -2062,8 +2032,7 @@ cargo build --release</code></pre>
           "inst.bin.title": "Pre-built binaries",
           "inst.bin.sub": 'Download the latest release for your platform and run <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">./rusys</code> (or <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">rusys.exe</code>).',
           "inst.allLabel": "All releases:",
-          "footer.meta": "v0.5.2 · MIT License · Ratatui, Crossterm, and Sysinfo",
-          "footer.nameNote": '<strong>About the name:</strong> Rusys comes from "Rust + System". This is an independent project, not affiliated with others of the same name. If the name causes you any trouble, please <a href="https://github.com/MrDaveun/Rusys/issues" target="_blank" rel="noopener noreferrer">open an issue</a> so we can talk.'
+          "footer.meta": "v0.5.2 · MIT License · Ratatui, Crossterm, and Sysinfo"
         },
         pt: {
           "html.lang": "pt-BR",
@@ -2157,8 +2126,7 @@ cargo build --release</code></pre>
           "inst.bin.title": "Binários pré-compilados",
           "inst.bin.sub": 'Baixe a versão mais recente para sua plataforma e execute <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">./rusys</code> (ou <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">rusys.exe</code>).',
           "inst.allLabel": "Todas as versões:",
-          "footer.meta": "v0.5.2 · Licença MIT · Ratatui, Crossterm e Sysinfo",
-          "footer.nameNote": '<strong>Sobre o nome:</strong> Rusys vem de "Rust + System". Este é um projeto independente, sem vínculo com outros de mesmo nome. Se o nome causar qualquer inconveniente, por favor <a href="https://github.com/MrDaveun/Rusys/issues" target="_blank" rel="noopener noreferrer">abra uma issue</a> para conversarmos.'
+          "footer.meta": "v0.5.2 · Licença MIT · Ratatui, Crossterm e Sysinfo"
         }
       };
 
