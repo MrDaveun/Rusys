@@ -7,7 +7,7 @@ use ratatui::{
     symbols,
     text::{Line, Span},
     widgets::{
-        Axis, Bar, BarChart, Block, BorderType, Cell, Chart, Dataset, Gauge, GraphType,
+        Axis, Bar, BarChart, Cell, Chart, Dataset, Gauge, GraphType,
         LegendPosition, Paragraph, RenderDirection, Row, Sparkline, Table, TableState,
     },
     Frame,
@@ -353,6 +353,16 @@ impl AppData {
         }
     }
 
+    pub fn edit_toggle_borders(&mut self) {
+        let rounded = self.layout.toggle_rounded_borders();
+        let label = if rounded {
+            "Rounded borders ON — saved"
+        } else {
+            "Square borders ON — saved"
+        };
+        self.persist_layout(label);
+    }
+
     pub fn edit_reset_layout(&mut self) {
         self.layout = DashboardLayout::default();
         self.persist_layout("Reset to default — saved");
@@ -653,6 +663,7 @@ fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mu
     let is_active =
         !app.is_editing_layout && ActivePanel::from_panel_id(panel_id) == Some(app.active_panel);
     let is_edit_selected = app.is_editing_layout && app.edit_target == panel_id;
+    let rounded = app.layout.rounded_borders;
 
     match panel_id {
         PanelId::System => render_system(
@@ -661,6 +672,7 @@ fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mu
             &app.system,
             app.processes.total_count,
             is_edit_selected,
+            rounded,
         ),
         PanelId::Hardware => render_hardware(
             frame,
@@ -669,6 +681,7 @@ fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mu
             &app.cpu_spark_buf,
             is_active,
             is_edit_selected,
+            rounded,
         ),
         PanelId::CpuCores => render_cpu_cores(
             frame,
@@ -677,6 +690,7 @@ fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mu
             &mut app.cpu_table_state,
             is_active,
             is_edit_selected,
+            rounded,
         ),
         PanelId::Processes => {
             let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
@@ -691,6 +705,7 @@ fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mu
                 &mut app.process_table_state,
                 is_active,
                 is_edit_selected,
+                rounded,
             );
         }
         PanelId::Disks => render_disks(
@@ -700,6 +715,7 @@ fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mu
             &mut app.disk_table_state,
             is_active,
             is_edit_selected,
+            rounded,
         ),
         PanelId::Network => render_network(
             frame,
@@ -709,60 +725,118 @@ fn render_panel_by_id(frame: &mut Frame, area: Rect, panel_id: PanelId, app: &mu
             &mut app.network_table_state,
             is_active,
             is_edit_selected,
+            rounded,
         ),
     }
 }
 
 fn render_edit_dock(frame: &mut Frame, area: Rect, app: &AppData) {
-    let mut panel_spans = vec![Span::styled(
-        "Panels: ",
-        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-    )];
-
-    for panel in PanelId::ALL {
-        let is_target = panel == app.edit_target;
-        let is_vis = app.layout.is_visible(panel);
-        let mark = if is_vis { "✓" } else { "✗" };
-        let token = format!("[{}:{} {}]", panel.number(), panel.short_label(), mark);
-
-        let style = if is_target {
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(Modifier::BOLD)
-        } else if is_vis {
-            Style::default().fg(Color::White)
-        } else {
-            Style::default().fg(Color::DarkGray)
-        };
-
-        panel_spans.push(Span::styled(token, style));
-        panel_spans.push(Span::raw(" "));
-    }
-
-    let info_spans = vec![
-        Span::styled(
-            "Config: ",
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            app.config_path_display.as_str(),
-            Style::default().fg(Color::White),
-        ),
-        Span::raw("  |  "),
-        Span::styled(
-            app.edit_status.as_str(),
-            Style::default().fg(Color::Green),
-        ),
-    ];
-
-    let dock = Paragraph::new(vec![Line::from(panel_spans), Line::from(info_spans)]).block(
-        Block::bordered()
-            .border_type(BorderType::Double)
+    let rounded = app.layout.rounded_borders;
+    let border_state = if rounded { "Rounded" } else { "Square" };
+    let border_style = if rounded {
+        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::Gray).add_modifier(Modifier::BOLD)
+    };
+    let dock_block = |title: &'static str| {
+        theme::base_block(rounded)
             .border_style(Style::default().fg(Color::Yellow))
-            .title(" Layout Edit Mode "),
-    );
-    frame.render_widget(dock, area);
+            .title(Span::styled(
+                title,
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ))
+    };
+
+    let build_panel_spans = |compact: bool| -> Vec<Span<'static>> {
+        let mut spans = vec![Span::raw(if compact { " " } else { "  " })];
+        for (idx, panel) in PanelId::ALL.iter().copied().enumerate() {
+            if idx > 0 {
+                spans.push(Span::raw(if compact { " " } else { "  " }));
+            }
+            let is_target = panel == app.edit_target;
+            let is_vis = app.layout.is_visible(panel);
+            let mark = if is_vis { "✓" } else { "✗" };
+            let token = if is_target {
+                format!(" {} {} {} ", panel.number(), panel.short_label(), mark)
+            } else {
+                format!("{} {} {}", panel.number(), panel.short_label(), mark)
+            };
+
+            let style = if is_target {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD)
+            } else if is_vis {
+                Style::default().fg(Color::White)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            };
+
+            spans.push(Span::styled(token, style));
+        }
+        spans
+    };
+
+    if area.width >= 104 {
+        let cols = Layout::horizontal([Constraint::Percentage(64), Constraint::Percentage(36)])
+            .spacing(1)
+            .split(area);
+
+        let status_max = cols[0].width.saturating_sub(4) as usize;
+        let status_text = truncate_chars(&app.edit_status, status_max);
+        let panels_compact = cols[0].width.saturating_sub(2) < 62;
+        let panels_widget = Paragraph::new(vec![
+            Line::from(build_panel_spans(panels_compact)),
+            Line::from(vec![
+                Span::raw("  "),
+                Span::styled(status_text, Style::default().fg(Color::Gray)),
+            ]),
+        ])
+        .block(dock_block(" Edit: Panels "));
+        frame.render_widget(panels_widget, cols[0]);
+
+        let file_prefix = " File      ";
+        let file_max = (cols[1].width.saturating_sub(2) as usize)
+            .saturating_sub(file_prefix.chars().count());
+        let file_text = truncate_chars(&app.config_path_display, file_max);
+        let style_widget = Paragraph::new(vec![
+            Line::from(vec![
+                Span::styled(" Borders   ", Style::default().fg(Color::Gray)),
+                Span::styled(border_state, border_style),
+                Span::raw("   "),
+                Span::styled(
+                    "[b]",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(file_prefix, Style::default().fg(Color::Gray)),
+                Span::styled(file_text, theme::muted()),
+            ]),
+        ])
+        .block(dock_block(" Style "));
+        frame.render_widget(style_widget, cols[1]);
+    } else {
+        let inner_w = area.width.saturating_sub(2) as usize;
+        let status_line = format!(" Borders: {} [b]  ·  {}", border_state, app.edit_status);
+        let compact_widget = Paragraph::new(vec![
+            Line::from(build_panel_spans(true)),
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    truncate_chars(&status_line, inner_w.saturating_sub(1)),
+                    Style::default().fg(Color::Gray),
+                ),
+            ]),
+        ])
+        .block(dock_block(" Edit Layout "));
+        frame.render_widget(compact_widget, area);
+    }
 }
 
 fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
@@ -860,7 +934,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &AppData) {
         used += seg_width;
     }
 
-    let header = Paragraph::new(Line::from(spans)).block(Block::bordered());
+    let header = Paragraph::new(Line::from(spans)).block(theme::base_block(app.layout.rounded_borders));
     frame.render_widget(header, area);
 }
 
@@ -870,11 +944,12 @@ fn render_system(
     sys: &SystemInfo,
     process_count: usize,
     is_edit_selected: bool,
+    rounded: bool,
 ) {
     let block = if is_edit_selected {
-        theme::panel_block_with_edit(" System ", false, true, Color::Cyan)
+        theme::panel_block_with_edit(" System ", false, true, Color::Cyan, rounded)
     } else {
-        Block::bordered()
+        theme::base_block(rounded)
             .title(" System ")
             .border_style(Style::default().fg(Color::Cyan))
     };
@@ -915,9 +990,15 @@ fn render_hardware(
     cpu_history: &[u64],
     is_active: bool,
     is_edit_selected: bool,
+    rounded: bool,
 ) {
-    let outer =
-        theme::panel_block_with_edit(" Hardware ", is_active, is_edit_selected, Color::Magenta);
+    let outer = theme::panel_block_with_edit(
+        " Hardware ",
+        is_active,
+        is_edit_selected,
+        Color::Magenta,
+        rounded,
+    );
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -973,7 +1054,7 @@ fn render_hardware(
         .ratio(cpu_ratio)
         .label(format!("{:.1}%", hw.cpu.usage_percent));
     if chunks[1].height >= 3 {
-        cpu_gauge = cpu_gauge.block(Block::bordered().title(" CPU Usage "));
+        cpu_gauge = cpu_gauge.block(theme::base_block(rounded).title(" CPU Usage "));
     }
     frame.render_widget(cpu_gauge, cpu_row[0]);
 
@@ -983,7 +1064,7 @@ fn render_hardware(
         .direction(RenderDirection::LeftToRight)
         .style(Style::default().fg(usage_color(cpu_ratio)));
     if chunks[1].height >= 3 {
-        cpu_spark = cpu_spark.block(Block::bordered().title(" CPU 60s "));
+        cpu_spark = cpu_spark.block(theme::base_block(rounded).title(" CPU 60s "));
     }
     frame.render_widget(cpu_spark, cpu_row[1]);
 
@@ -1017,7 +1098,7 @@ fn render_hardware(
         .ratio(ram_ratio)
         .label(ram_label);
     if chunks[2].height >= 3 {
-        ram_gauge = ram_gauge.block(Block::bordered().title(" RAM Usage "));
+        ram_gauge = ram_gauge.block(theme::base_block(rounded).title(" RAM Usage "));
     }
     frame.render_widget(ram_gauge, chunks[2]);
 
@@ -1057,7 +1138,7 @@ fn render_hardware(
         .ratio(swap_ratio)
         .label(swap_label);
     if chunks[3].height >= 3 {
-        swap_gauge = swap_gauge.block(Block::bordered().title(" Swap Usage "));
+        swap_gauge = swap_gauge.block(theme::base_block(rounded).title(" Swap Usage "));
     }
     frame.render_widget(swap_gauge, chunks[3]);
 }
@@ -1069,6 +1150,7 @@ fn render_cpu_cores(
     table_state: &mut TableState,
     is_active: bool,
     is_edit_selected: bool,
+    rounded: bool,
 ) {
     let header = Row::new(["Core", "Freq", "Use", "Load"])
         .style(
@@ -1140,6 +1222,7 @@ fn render_cpu_cores(
             is_active,
             is_edit_selected,
             Color::Green,
+            rounded,
         ))
         .row_highlight_style(theme::selection_style(is_active))
         .highlight_symbol(theme::selection_symbol(is_active));
@@ -1159,6 +1242,7 @@ fn render_processes(
     table_state: &mut TableState,
     is_active: bool,
     is_edit_selected: bool,
+    rounded: bool,
 ) {
     let count_label = if query.is_empty() {
         format!("{}", total_count)
@@ -1187,13 +1271,25 @@ fn render_processes(
         is_active || is_filtering,
         is_edit_selected,
         accent,
+        rounded,
     );
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
     let chunks = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(inner);
 
-    let header = Row::new(["PID", "Name", "CPU%", "Memory", "State"])
+    let inner_w = chunks[0].width;
+    let show_split_io = inner_w >= 76;
+    let show_combined_io = !show_split_io && inner_w >= 60;
+
+    let header_cells: Vec<&str> = if show_split_io {
+        vec!["PID", "Name", "CPU%", "Memory", "R/s", "W/s", "State"]
+    } else if show_combined_io {
+        vec!["PID", "Name", "CPU%", "Memory", "I/O", "State"]
+    } else {
+        vec!["PID", "Name", "CPU%", "Memory", "State"]
+    };
+    let header = Row::new(header_cells)
         .style(
             Style::default()
                 .fg(Color::Cyan)
@@ -1223,24 +1319,62 @@ fn render_processes(
         .iter()
         .map(|proc_item| {
             let cpu_ratio = (proc_item.cpu_usage as f64 / 100.0).clamp(0.0, 1.0);
-            Row::new(vec![
+            let mut cells = vec![
                 Cell::from(proc_item.pid.to_string()),
                 Cell::from(proc_item.name.as_str()),
                 Cell::from(format!("{:.1}%", proc_item.cpu_usage))
                     .style(Style::default().fg(usage_color(cpu_ratio))),
                 Cell::from(format_bytes(proc_item.memory)),
-                Cell::from(proc_item.status.as_str()),
-            ])
+            ];
+            if show_split_io {
+                cells.push(
+                    Cell::from(format_speed(proc_item.io_read_speed))
+                        .style(io_read_style(proc_item.io_read_speed > 0.0)),
+                );
+                cells.push(
+                    Cell::from(format_speed(proc_item.io_write_speed))
+                        .style(io_write_style(proc_item.io_write_speed > 0.0)),
+                );
+            } else if show_combined_io {
+                let total_speed = proc_item.io_read_speed + proc_item.io_write_speed;
+                cells.push(
+                    Cell::from(format_speed(total_speed))
+                        .style(io_write_style(total_speed > 0.0)),
+                );
+            }
+            cells.push(Cell::from(proc_item.status.as_str()));
+            Row::new(cells)
         })
         .collect();
 
-    let widths = [
-        Constraint::Length(8),
-        Constraint::Percentage(36),
-        Constraint::Length(8),
-        Constraint::Length(11),
-        Constraint::Min(8),
-    ];
+    let widths: Vec<Constraint> = if show_split_io {
+        vec![
+            Constraint::Length(7),
+            Constraint::Min(14),
+            Constraint::Length(7),
+            Constraint::Length(10),
+            Constraint::Length(10),
+            Constraint::Length(10),
+            Constraint::Length(6),
+        ]
+    } else if show_combined_io {
+        vec![
+            Constraint::Length(7),
+            Constraint::Min(14),
+            Constraint::Length(7),
+            Constraint::Length(10),
+            Constraint::Length(10),
+            Constraint::Length(6),
+        ]
+    } else {
+        vec![
+            Constraint::Length(8),
+            Constraint::Percentage(36),
+            Constraint::Length(8),
+            Constraint::Length(11),
+            Constraint::Min(8),
+        ]
+    };
 
     let table = Table::new(rows, widths)
         .header(header)
@@ -1269,14 +1403,33 @@ fn render_processes(
             ),
         ])
     } else if let Some(selected) = table_state.selected().and_then(|idx| procs.get(idx)) {
-        Line::from(format!(
-            "Selected: {} (PID {}) | Virt: {} | State: {}",
-            selected.name,
-            selected.pid,
-            format_bytes(selected.virtual_memory),
-            selected.status
-        ))
-        .style(Style::default().fg(Color::Gray))
+        let gray = Style::default().fg(Color::Gray);
+        let spans = vec![
+            Span::styled(
+                format!("{} (PID {}) | I/O ", selected.name, selected.pid),
+                gray,
+            ),
+            Span::styled(
+                format!("R {}", format_speed(selected.io_read_speed)),
+                io_read_style(selected.io_read_speed > 0.0),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                format!("W {}", format_speed(selected.io_write_speed)),
+                io_write_style(selected.io_write_speed > 0.0),
+            ),
+            Span::styled(
+                format!(
+                    " (Tot {} / {}) | Virt: {} | {}",
+                    format_bytes(selected.io_total_read),
+                    format_bytes(selected.io_total_written),
+                    format_bytes(selected.virtual_memory),
+                    selected.status
+                ),
+                gray,
+            ),
+        ];
+        truncate_line(spans, chunks[1].width as usize)
     } else if !query.is_empty() {
         Line::from(format!(
             "No processes matching '{}' (Esc to clear filter)",
@@ -1297,8 +1450,98 @@ fn render_disks(
     table_state: &mut TableState,
     is_active: bool,
     is_edit_selected: bool,
+    rounded: bool,
 ) {
-    let header = Row::new(["Mount", "FS", "Used / Total", "Avail", "Use"])
+    let outer = theme::panel_block_with_edit(
+        " Storage ",
+        is_active,
+        is_edit_selected,
+        Color::Yellow,
+        rounded,
+    );
+    let inner = outer.inner(area);
+    frame.render_widget(outer, area);
+
+    let chunks = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(inner);
+    let inner_w = chunks[0].width as usize;
+
+    enum DiskLayout {
+        Wide,
+        Medium,
+        Compact,
+        Tiny,
+    }
+    let mode = if inner_w >= 74 {
+        DiskLayout::Wide
+    } else if inner_w >= 52 {
+        DiskLayout::Medium
+    } else if inner_w >= 30 {
+        DiskLayout::Compact
+    } else {
+        DiskLayout::Tiny
+    };
+
+    let (header_cells, widths, mount_w): (Vec<Cell>, Vec<Constraint>, usize) = match mode {
+        DiskLayout::Wide => (
+            vec![
+                Cell::from("Mount"),
+                Cell::from("FS"),
+                Cell::from(Line::from("Used").right_aligned()),
+                Cell::from(Line::from("Free").right_aligned()),
+                Cell::from(Line::from("Total").right_aligned()),
+                Cell::from(Line::from("Use").right_aligned()),
+            ],
+            vec![
+                Constraint::Min(14),
+                Constraint::Length(7),
+                Constraint::Length(10),
+                Constraint::Length(10),
+                Constraint::Length(10),
+                Constraint::Length(15),
+            ],
+            inner_w.saturating_sub(2 + 5 + 52),
+        ),
+        DiskLayout::Medium => (
+            vec![
+                Cell::from("Mount"),
+                Cell::from("FS"),
+                Cell::from(Line::from("Used / Total").right_aligned()),
+                Cell::from(Line::from("Free").right_aligned()),
+                Cell::from(Line::from("Use").right_aligned()),
+            ],
+            vec![
+                Constraint::Min(12),
+                Constraint::Length(6),
+                Constraint::Length(13),
+                Constraint::Length(6),
+                Constraint::Length(6),
+            ],
+            inner_w.saturating_sub(2 + 4 + 31),
+        ),
+        DiskLayout::Compact => (
+            vec![
+                Cell::from("Mount"),
+                Cell::from(Line::from("Used/Total").right_aligned()),
+                Cell::from(Line::from("Use").right_aligned()),
+            ],
+            vec![
+                Constraint::Min(8),
+                Constraint::Length(11),
+                Constraint::Length(5),
+            ],
+            inner_w.saturating_sub(2 + 2 + 16),
+        ),
+        DiskLayout::Tiny => (
+            vec![
+                Cell::from("Mount"),
+                Cell::from(Line::from("Use").right_aligned()),
+            ],
+            vec![Constraint::Min(4), Constraint::Length(5)],
+            inner_w.saturating_sub(2 + 1 + 5),
+        ),
+    };
+
+    let header = Row::new(header_cells)
         .style(
             Style::default()
                 .fg(Color::Yellow)
@@ -1310,52 +1553,160 @@ fn render_disks(
         .disks
         .iter()
         .map(|disk| {
-            let mount_label = if disk.mount_point.is_empty() {
+            let raw_mount = if disk.mount_point.is_empty() {
                 disk.name.as_str()
             } else {
                 disk.mount_point.as_str()
             };
+            let mount_label = shorten_mount(raw_mount, mount_w.max(4));
             let fs_label = if disk.file_system.is_empty() {
                 "-"
             } else {
                 disk.file_system.as_str()
             };
             let ratio = usage_ratio(disk.used, disk.total);
+            let pct_color = usage_color(ratio);
 
-            Row::new(vec![
-                Cell::from(mount_label.to_string()),
-                Cell::from(fs_label.to_string()),
-                Cell::from(format!(
-                    "{} / {}",
-                    format_bytes(disk.used),
-                    format_bytes(disk.total)
-                )),
-                Cell::from(format_bytes(disk.available)),
-                Cell::from(format!("{:.1}%", ratio * 100.0)),
-            ])
+            match mode {
+                DiskLayout::Wide => {
+                    let use_cell = if disk.total == 0 {
+                        Cell::from(Line::from("-").right_aligned()).style(theme::muted())
+                    } else {
+                        const BAR_W: usize = 7;
+                        let filled = (ratio.clamp(0.0, 1.0) * BAR_W as f64).round() as usize;
+                        let empty = BAR_W.saturating_sub(filled);
+                        let mut spans = Vec::with_capacity(3);
+                        if filled > 0 {
+                            spans.push(Span::styled(
+                                "█".repeat(filled),
+                                Style::default().fg(pct_color),
+                            ));
+                        }
+                        if empty > 0 {
+                            spans.push(Span::styled(
+                                "░".repeat(empty),
+                                Style::default().fg(theme::TRACK),
+                            ));
+                        }
+                        spans.push(Span::styled(
+                            format!(" {:>5.1}%", ratio * 100.0),
+                            Style::default().fg(pct_color),
+                        ));
+                        Cell::from(Line::from(spans).right_aligned())
+                    };
+                    Row::new(vec![
+                        Cell::from(mount_label),
+                        Cell::from(truncate_chars(fs_label, 7)).style(theme::muted()),
+                        Cell::from(Line::from(format_bytes(disk.used)).right_aligned()),
+                        Cell::from(Line::from(format_bytes(disk.available)).right_aligned()),
+                        Cell::from(Line::from(format_bytes(disk.total)).right_aligned()),
+                        use_cell,
+                    ])
+                }
+                DiskLayout::Medium => {
+                    let use_cell = if disk.total == 0 {
+                        Cell::from(Line::from("-").right_aligned()).style(theme::muted())
+                    } else {
+                        Cell::from(Line::from(format!("{:.1}%", ratio * 100.0)).right_aligned())
+                            .style(Style::default().fg(pct_color))
+                    };
+                    Row::new(vec![
+                        Cell::from(mount_label),
+                        Cell::from(truncate_chars(fs_label, 6)).style(theme::muted()),
+                        Cell::from(
+                            Line::from(format!(
+                                "{} / {}",
+                                format_bytes_short(disk.used),
+                                format_bytes_short(disk.total)
+                            ))
+                            .right_aligned(),
+                        ),
+                        Cell::from(Line::from(format_bytes_short(disk.available)).right_aligned()),
+                        use_cell,
+                    ])
+                }
+                DiskLayout::Compact => {
+                    let use_cell = if disk.total == 0 {
+                        Cell::from(Line::from("-").right_aligned()).style(theme::muted())
+                    } else {
+                        Cell::from(Line::from(format!("{:.0}%", ratio * 100.0)).right_aligned())
+                            .style(Style::default().fg(pct_color))
+                    };
+                    Row::new(vec![
+                        Cell::from(mount_label),
+                        Cell::from(
+                            Line::from(format!(
+                                "{}/{}",
+                                format_bytes_short(disk.used),
+                                format_bytes_short(disk.total)
+                            ))
+                            .right_aligned(),
+                        ),
+                        use_cell,
+                    ])
+                }
+                DiskLayout::Tiny => {
+                    let use_cell = if disk.total == 0 {
+                        Cell::from(Line::from("-").right_aligned()).style(theme::muted())
+                    } else {
+                        Cell::from(Line::from(format!("{:.0}%", ratio * 100.0)).right_aligned())
+                            .style(Style::default().fg(pct_color))
+                    };
+                    Row::new(vec![Cell::from(mount_label), use_cell])
+                }
+            }
         })
         .collect();
 
-    let widths = [
-        Constraint::Percentage(24),
-        Constraint::Percentage(14),
-        Constraint::Percentage(30),
-        Constraint::Percentage(18),
-        Constraint::Percentage(14),
-    ];
-
     let table = Table::new(rows, widths)
         .header(header)
-        .block(theme::panel_block_with_edit(
-            " Storage ",
-            is_active,
-            is_edit_selected,
-            Color::Yellow,
-        ))
+        .column_spacing(1)
         .row_highlight_style(theme::selection_style(is_active))
         .highlight_symbol(theme::selection_symbol(is_active));
 
-    frame.render_stateful_widget(table, area, table_state);
+    frame.render_stateful_widget(table, chunks[0], table_state);
+
+    let io_line = if let Some(disk) = table_state
+        .selected()
+        .and_then(|idx| hw.disks.get(idx))
+    {
+        let raw_label = if disk.mount_point.is_empty() {
+            disk.name.as_str()
+        } else {
+            disk.mount_point.as_str()
+        };
+        let label = shorten_mount(raw_label, 14);
+        let gray = Style::default().fg(Color::Gray);
+        let mut spans = vec![
+            Span::styled(format!("I/O [{}]: ", label), gray),
+            Span::styled(
+                format!("R {}", format_speed(disk.io_read_speed)),
+                io_read_style(disk.io_read_speed > 0.0),
+            ),
+            Span::raw("  "),
+            Span::styled(
+                format!("W {}", format_speed(disk.io_write_speed)),
+                io_write_style(disk.io_write_speed > 0.0),
+            ),
+        ];
+        if chunks[1].width >= 54 {
+            spans.push(Span::styled("  |  Total: ", gray));
+            spans.push(Span::styled(
+                format!("R {}", format_bytes(disk.io_total_read)),
+                io_read_style(disk.io_total_read > 0),
+            ));
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                format!("W {}", format_bytes(disk.io_total_written)),
+                io_write_style(disk.io_total_written > 0),
+            ));
+        }
+        truncate_line(spans, chunks[1].width as usize)
+    } else {
+        Line::from("No storage device selected").style(Style::default().fg(Color::Gray))
+    };
+
+    frame.render_widget(Paragraph::new(io_line), chunks[1]);
 }
 
 fn render_network(
@@ -1366,8 +1717,15 @@ fn render_network(
     table_state: &mut TableState,
     is_active: bool,
     is_edit_selected: bool,
+    rounded: bool,
 ) {
-    let outer = theme::panel_block_with_edit(" Network ", is_active, is_edit_selected, Color::Blue);
+    let outer = theme::panel_block_with_edit(
+        " Network ",
+        is_active,
+        is_edit_selected,
+        Color::Blue,
+        rounded,
+    );
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
@@ -1548,7 +1906,7 @@ fn render_expanded_hardware(frame: &mut Frame, area: Rect, app: &AppData) {
 
     frame.render_widget(
         Paragraph::new(summary).block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(" Hardware Overview [Expanded] ")
                 .border_style(Style::default().fg(Color::Magenta)),
         ),
@@ -1566,7 +1924,7 @@ fn render_expanded_hardware(frame: &mut Frame, area: Rect, app: &AppData) {
 
     let cpu_chart = Chart::new(cpu_datasets)
         .block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(" Global CPU Usage (60 Samples) ")
                 .border_style(Style::default().fg(Color::Green)),
         )
@@ -1594,7 +1952,7 @@ fn render_expanded_hardware(frame: &mut Frame, area: Rect, app: &AppData) {
 
     let mem_chart = Chart::new(mem_datasets)
         .block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(" RAM & Swap Usage History (60 Samples) ")
                 .border_style(Style::default().fg(Color::Magenta)),
         )
@@ -1630,7 +1988,7 @@ fn render_expanded_cpu_cores(frame: &mut Frame, area: Rect, app: &mut AppData) {
 
     let bar_chart = BarChart::new(bars)
         .block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(format!(
                     " CPU Cores Load ({} cores | Global: {:.1}%) [Expanded] ",
                     app.hardware.cpu.cores, app.hardware.cpu.usage_percent
@@ -1654,6 +2012,7 @@ fn render_expanded_cpu_cores(frame: &mut Frame, area: Rect, app: &mut AppData) {
         &mut app.cpu_table_state,
         true,
         false,
+        app.layout.rounded_borders,
     );
 
     let selected_idx = app.cpu_table_state.selected().unwrap_or(0);
@@ -1698,7 +2057,7 @@ fn render_expanded_cpu_cores(frame: &mut Frame, area: Rect, app: &mut AppData) {
 
     let core_chart = Chart::new(datasets)
         .block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(format!(
                     " {} vs Global CPU (60 Samples) ",
                     selected_core_name
@@ -1719,47 +2078,46 @@ fn render_expanded_processes(frame: &mut Frame, area: Rect, app: &mut AppData) {
 
     let filtered_procs = filter_process(&app.processes.processes, &app.process_query);
 
-    let top_bars: Vec<Bar> = filtered_procs
-        .iter()
-        .take(7)
-        .map(|proc_info| {
-            let short_name: String = proc_info.name.chars().take(8).collect();
-            let cpu_val = proc_info.cpu_usage.round().max(0.0) as u64;
-            let color = usage_color((proc_info.cpu_usage as f64 / 100.0).clamp(0.0, 1.0));
-            Bar::with_label(short_name, cpu_val)
-                .text_value(format!("{:.1}%", proc_info.cpu_usage))
-                .style(Style::default().fg(color))
-        })
-        .collect();
-
-    let max_bar_cpu = filtered_procs
-        .iter()
-        .take(7)
-        .map(|p| p.cpu_usage.ceil() as u64)
-        .max()
-        .unwrap_or(10)
-        .max(10);
-
-    let proc_bars = BarChart::new(top_bars)
-        .block(
-            Block::bordered()
-                .title(format!(
-                    " Top Processes CPU% (Sort: {}) [Expanded] ",
-                    app.process_sort.label()
-                ))
-                .border_style(Style::default().fg(Color::Cyan)),
-        )
-        .bar_width(7)
-        .bar_gap(2)
-        .max(max_bar_cpu)
-        .label_style(Style::default().fg(Color::White))
-        .value_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD));
-    frame.render_widget(proc_bars, top_cols[0]);
-
     let selected_proc = app
         .process_table_state
         .selected()
         .and_then(|idx| filtered_procs.get(idx).copied());
+    let selected_pid = selected_proc.map(|p| p.pid);
+
+    let top_bars: Vec<HorizontalBarItem> = filtered_procs
+        .iter()
+        .take(12)
+        .map(|proc_info| {
+            let ratio = (proc_info.cpu_usage as f64 / 100.0).clamp(0.0, 1.0);
+            let is_selected = selected_pid == Some(proc_info.pid);
+            let color = if is_selected {
+                Color::Cyan
+            } else {
+                usage_color(ratio)
+            };
+            HorizontalBarItem {
+                label: format!("{} ({})", proc_info.name, proc_info.pid),
+                value_text: format!("{:.1}%", proc_info.cpu_usage),
+                ratio,
+                color,
+                is_selected,
+            }
+        })
+        .collect();
+
+    let bars_title = format!(
+        " Top Processes CPU% (Sort: {}) [Expanded] ",
+        app.process_sort.label()
+    );
+    render_horizontal_bars(
+        frame,
+        top_cols[0],
+        &bars_title,
+        Color::Cyan,
+        app.layout.rounded_borders,
+        &top_bars,
+        "No matching processes",
+    );
 
     let x_bounds = [-(MAX_HISTORY_SAMPLES as f64 - 1.0), 0.0];
     let proc_entry = selected_proc.and_then(|p| {
@@ -1809,7 +2167,7 @@ fn render_expanded_processes(frame: &mut Frame, area: Rect, app: &mut AppData) {
     let y_top = format!("{:.0}%", max_proc_cpu);
     let proc_chart = Chart::new(datasets)
         .block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(proc_title)
                 .border_style(Style::default().fg(Color::Yellow)),
         )
@@ -1825,16 +2183,27 @@ fn render_expanded_processes(frame: &mut Frame, area: Rect, app: &mut AppData) {
     frame.render_widget(proc_chart, right_split[0]);
 
     let mem_title = match selected_proc {
-        Some(p) => format!(
-            " RAM History: {} (Peak: {:.1} MB) ",
-            format_bytes(p.memory),
-            proc_mem_peak_mb
-        ),
-        None => " RAM History (60 Samples) ".to_string(),
+        Some(p) => Line::from(vec![
+            Span::raw(format!(
+                " RAM: {} (Peak: {:.1} MB) | I/O ",
+                format_bytes(p.memory),
+                proc_mem_peak_mb,
+            )),
+            Span::styled(
+                format!("R {}", format_speed(p.io_read_speed)),
+                io_read_style(p.io_read_speed > 0.0),
+            ),
+            Span::raw(" / "),
+            Span::styled(
+                format!("W {} ", format_speed(p.io_write_speed)),
+                io_write_style(p.io_write_speed > 0.0),
+            ),
+        ]),
+        None => Line::from(" RAM History (60 Samples) "),
     };
     let mem_spark = Sparkline::default()
         .block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(mem_title)
                 .border_style(Style::default().fg(Color::Magenta)),
         )
@@ -1854,6 +2223,7 @@ fn render_expanded_processes(frame: &mut Frame, area: Rect, app: &mut AppData) {
         &mut app.process_table_state,
         true,
         false,
+        app.layout.rounded_borders,
     );
 }
 
@@ -1861,7 +2231,7 @@ fn render_expanded_disks(frame: &mut Frame, area: Rect, app: &mut AppData) {
     let chunks = Layout::vertical([Constraint::Percentage(54), Constraint::Percentage(46)])
         .split(area);
 
-    let disk_bars: Vec<Bar> = app
+    let disk_bars: Vec<HorizontalBarItem> = app
         .hardware
         .disks
         .iter()
@@ -1872,32 +2242,32 @@ fn render_expanded_disks(frame: &mut Frame, area: Rect, app: &mut AppData) {
             } else {
                 disk.mount_point.as_str()
             };
-            let short_label: String = raw_label.chars().take(10).collect();
-            let pct = usage_ratio(disk.used, disk.total) * 100.0;
+            let ratio = usage_ratio(disk.used, disk.total);
             let is_selected = app.disk_table_state.selected() == Some(idx);
             let color = if is_selected {
                 Color::Cyan
             } else {
-                usage_color(pct / 100.0)
+                usage_color(ratio)
             };
-            Bar::with_label(short_label, pct.round() as u64)
-                .text_value(format!("{:.0}%", pct))
-                .style(Style::default().fg(color))
+            HorizontalBarItem {
+                label: raw_label.to_string(),
+                value_text: format!("{:.0}%", ratio * 100.0),
+                ratio,
+                color,
+                is_selected,
+            }
         })
         .collect();
 
-    let bar_chart = BarChart::new(disk_bars)
-        .block(
-            Block::bordered()
-                .title(" Storage Usage by Volume (%) [Expanded] ")
-                .border_style(Style::default().fg(Color::Yellow)),
-        )
-        .bar_width(9)
-        .bar_gap(3)
-        .max(100)
-        .label_style(Style::default().fg(Color::White))
-        .value_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD));
-    frame.render_widget(bar_chart, chunks[0]);
+    render_horizontal_bars(
+        frame,
+        chunks[0],
+        " Storage Usage by Volume (%) [Expanded] ",
+        Color::Yellow,
+        app.layout.rounded_borders,
+        &disk_bars,
+        "No storage devices detected",
+    );
 
     let bottom = Layout::horizontal([Constraint::Percentage(62), Constraint::Percentage(38)])
         .split(chunks[1]);
@@ -1909,9 +2279,10 @@ fn render_expanded_disks(frame: &mut Frame, area: Rect, app: &mut AppData) {
         &mut app.disk_table_state,
         true,
         false,
+        app.layout.rounded_borders,
     );
 
-    let detail_block = Block::bordered()
+    let detail_block = theme::base_block(app.layout.rounded_borders)
         .title(" Selected Volume ")
         .border_style(Style::default().fg(Color::Yellow));
     let inner = detail_block.inner(bottom[1]);
@@ -1925,16 +2296,32 @@ fn render_expanded_disks(frame: &mut Frame, area: Rect, app: &mut AppData) {
         let ratio = usage_ratio(disk.used, disk.total);
         let parts = Layout::vertical([Constraint::Min(5), Constraint::Length(3)]).split(inner);
         let lines = vec![
-            kv_line("Device", disk.name.as_str()),
-            kv_line("Mount", disk.mount_point.as_str()),
-            kv_line("FS", disk.file_system.as_str()),
-            kv_line("Used", format_bytes(disk.used)),
-            kv_line("Available", format_bytes(disk.available)),
-            kv_line("Total", format_bytes(disk.total)),
+            kv_line_fit("Device", disk.name.as_str(), inner.width),
+            kv_line_fit("Mount", disk.mount_point.as_str(), inner.width),
+            kv_line_fit("FS", disk.file_system.as_str(), inner.width),
+            kv_line_fit("Used", format_bytes(disk.used), inner.width),
+            kv_line_fit("Available", format_bytes(disk.available), inner.width),
+            kv_line_fit("Total", format_bytes(disk.total), inner.width),
+            io_kv_line(
+                "I/O Rate",
+                format_speed(disk.io_read_speed),
+                disk.io_read_speed > 0.0,
+                format_speed(disk.io_write_speed),
+                disk.io_write_speed > 0.0,
+                inner.width,
+            ),
+            io_kv_line(
+                "I/O Total",
+                format_bytes(disk.io_total_read),
+                disk.io_total_read > 0,
+                format_bytes(disk.io_total_written),
+                disk.io_total_written > 0,
+                inner.width,
+            ),
         ];
         frame.render_widget(Paragraph::new(lines), parts[0]);
         let gauge = Gauge::default()
-            .block(Block::bordered().title(" Capacity "))
+            .block(theme::base_block(app.layout.rounded_borders).title(" Capacity "))
             .gauge_style(
                 Style::default()
                     .fg(usage_color(ratio))
@@ -2006,7 +2393,7 @@ fn render_expanded_network(frame: &mut Frame, area: Rect, app: &mut AppData) {
 
     let net_chart = Chart::new(datasets)
         .block(
-            Block::bordered()
+            theme::base_block(app.layout.rounded_borders)
                 .title(chart_title)
                 .border_style(Style::default().fg(Color::Blue)),
         )
@@ -2033,6 +2420,7 @@ fn render_expanded_network(frame: &mut Frame, area: Rect, app: &mut AppData) {
         &mut app.network_table_state,
         true,
         false,
+        app.layout.rounded_borders,
     );
 }
 
@@ -2092,21 +2480,28 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &AppData) {
                     .fg(Color::Yellow)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Select  "),
+            Span::raw("Panel  "),
             Span::styled(
                 "[Space/v] ",
                 Style::default()
                     .fg(Color::Yellow)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Show/Hide  "),
+            Span::raw("Toggle  "),
             Span::styled(
                 "[←↑↓→] ",
                 Style::default()
                     .fg(Color::Yellow)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Move/Swap  "),
+            Span::raw("Move  "),
+            Span::styled(
+                "[b] ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Borders  "),
             Span::styled(
                 "[0] ",
                 Style::default()
@@ -2278,16 +2673,213 @@ fn kv_line_fit(key: &str, value: impl Into<String>, max_width: u16) -> Line<'sta
     ])
 }
 
-fn kv_line(key: &str, value: impl Into<String>) -> Line<'static> {
-    Line::from(vec![
+fn io_read_style(active: bool) -> Style {
+    if active {
+        Style::default().fg(Color::Green)
+    } else {
+        theme::muted()
+    }
+}
+
+fn io_write_style(active: bool) -> Style {
+    if active {
+        Style::default().fg(Color::Yellow)
+    } else {
+        theme::muted()
+    }
+}
+
+fn truncate_line(spans: Vec<Span<'static>>, max_chars: usize) -> Line<'static> {
+    if max_chars == 0 {
+        return Line::from("");
+    }
+    let total: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    if total <= max_chars {
+        return Line::from(spans);
+    }
+    if max_chars <= 3 {
+        let mut out = String::new();
+        let mut rem = max_chars;
+        for span in spans {
+            if rem == 0 {
+                break;
+            }
+            let take: String = span.content.chars().take(rem).collect();
+            rem -= take.chars().count();
+            out.push_str(&take);
+        }
+        return Line::from(Span::styled(out, Style::default().fg(Color::Gray)));
+    }
+    let mut remaining = max_chars - 3;
+    let mut out = Vec::new();
+    for span in spans {
+        if remaining == 0 {
+            break;
+        }
+        let len = span.content.chars().count();
+        if len <= remaining {
+            remaining -= len;
+            out.push(span);
+        } else {
+            let cut: String = span.content.chars().take(remaining).collect();
+            out.push(Span::styled(cut, span.style));
+            remaining = 0;
+        }
+    }
+    out.push(Span::styled("...", Style::default().fg(Color::Gray)));
+    Line::from(out)
+}
+
+fn io_kv_line(
+    key: &str,
+    read_val: String,
+    read_active: bool,
+    write_val: String,
+    write_active: bool,
+    max_width: u16,
+) -> Line<'static> {
+    let prefix = format!("{:<11}: ", key);
+    let spans = vec![
         Span::styled(
-            format!("{:<11}: ", key),
+            prefix,
             Style::default()
                 .fg(Color::Gray)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(value.into(), Style::default().fg(Color::White)),
-    ])
+        Span::styled(format!("R {}", read_val), io_read_style(read_active)),
+        Span::raw("  "),
+        Span::styled(format!("W {}", write_val), io_write_style(write_active)),
+    ];
+    truncate_line(spans, max_width as usize)
+}
+
+struct HorizontalBarItem {
+    label: String,
+    value_text: String,
+    ratio: f64,
+    color: Color,
+    is_selected: bool,
+}
+
+fn render_horizontal_bars(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    border_color: Color,
+    rounded: bool,
+    items: &[HorizontalBarItem],
+    empty_text: &str,
+) {
+    let block = theme::base_block(rounded)
+        .title(title.to_string())
+        .border_style(Style::default().fg(border_color));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    if items.is_empty() {
+        frame.render_widget(
+            Paragraph::new(empty_text.to_string()).style(theme::muted()),
+            inner,
+        );
+        return;
+    }
+
+    let max_h = inner.height as usize;
+    let use_gaps = items.len() > 1 && max_h >= items.len().saturating_mul(2).saturating_sub(1);
+    let visible_count = if use_gaps {
+        ((max_h + 1) / 2).min(items.len())
+    } else {
+        max_h.min(items.len())
+    };
+    let visible = &items[..visible_count];
+
+    let max_label_cap = ((inner.width as usize) / 3).clamp(8, 22);
+    let label_w = visible
+        .iter()
+        .map(|it| it.label.chars().count())
+        .max()
+        .unwrap_or(1)
+        .min(max_label_cap);
+    let val_w = visible
+        .iter()
+        .map(|it| it.value_text.chars().count())
+        .max()
+        .unwrap_or(4);
+
+    let chrome = 1 + label_w + 2 + 2 + val_w + 1;
+    let bar_w = (inner.width as usize).saturating_sub(chrome);
+
+    let total_rows = if use_gaps {
+        visible.len().saturating_mul(2).saturating_sub(1)
+    } else {
+        visible.len()
+    };
+    let top_pad = max_h.saturating_sub(total_rows) / 2;
+
+    let mut lines: Vec<Line<'static>> = Vec::with_capacity(max_h);
+    for _ in 0..top_pad {
+        lines.push(Line::from(""));
+    }
+
+    for (idx, item) in visible.iter().enumerate() {
+        let lbl_fitted = truncate_chars(&item.label, label_w);
+        let lbl_padded = format!("{:<width$}", lbl_fitted, width = label_w);
+        let val_padded = format!("{:>width$}", item.value_text, width = val_w);
+
+        let label_style = if item.is_selected {
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        };
+        let value_style = if item.is_selected {
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD)
+        };
+
+        let mut spans = vec![
+            Span::raw(" "),
+            Span::styled(lbl_padded, label_style),
+            Span::raw("  "),
+        ];
+
+        if bar_w >= 4 {
+            let clamped = item.ratio.clamp(0.0, 1.0);
+            let filled = (clamped * bar_w as f64).round() as usize;
+            let empty = bar_w.saturating_sub(filled);
+            if filled > 0 {
+                spans.push(Span::styled(
+                    "█".repeat(filled),
+                    Style::default().fg(item.color),
+                ));
+            }
+            if empty > 0 {
+                spans.push(Span::styled(
+                    "░".repeat(empty),
+                    Style::default().fg(theme::TRACK),
+                ));
+            }
+            spans.push(Span::raw("  "));
+        }
+
+        spans.push(Span::styled(val_padded, value_style));
+        lines.push(Line::from(spans));
+
+        if use_gaps && idx + 1 < visible.len() {
+            lines.push(Line::from(""));
+        }
+    }
+
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn usage_ratio(used: u64, total: u64) -> f64 {
@@ -2316,6 +2908,28 @@ fn usage_color(ratio: f64) -> Color {
     }
 }
 
+fn shorten_mount(path: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if path.chars().count() <= max_chars {
+        return path.to_string();
+    }
+    if let Some((_, last)) = path.rsplit_once('/') {
+        if !last.is_empty() && max_chars >= 5 {
+            let prefix = "…/";
+            let avail = max_chars.saturating_sub(prefix.chars().count());
+            let tail = if last.chars().count() <= avail {
+                last.to_string()
+            } else {
+                truncate_chars(last, avail)
+            };
+            return format!("{}{}", prefix, tail);
+        }
+    }
+    truncate_chars(path, max_chars)
+}
+
 fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
@@ -2330,6 +2944,46 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.2} KB", b / KB)
     } else {
         format!("{} B", bytes)
+    }
+}
+
+fn format_bytes_short(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    const TB: f64 = GB * 1024.0;
+    let b = bytes as f64;
+
+    if b >= TB {
+        let v = b / TB;
+        if v >= 10.0 {
+            format!("{:.0}T", v)
+        } else {
+            format!("{:.1}T", v)
+        }
+    } else if b >= GB {
+        let v = b / GB;
+        if v >= 10.0 {
+            format!("{:.0}G", v)
+        } else {
+            format!("{:.1}G", v)
+        }
+    } else if b >= MB {
+        let v = b / MB;
+        if v >= 10.0 {
+            format!("{:.0}M", v)
+        } else {
+            format!("{:.1}M", v)
+        }
+    } else if b >= KB {
+        let v = b / KB;
+        if v >= 10.0 {
+            format!("{:.0}K", v)
+        } else {
+            format!("{:.1}K", v)
+        }
+    } else {
+        format!("{}B", bytes)
     }
 }
 
@@ -2368,7 +3022,7 @@ fn format_uptime(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::{backend::TestBackend, widgets::TableState, Terminal};
+    use ratatui::{backend::TestBackend, style::Color, text::Span, widgets::TableState, Terminal};
 
     use crate::config::{DashboardLayout, MoveDir, PanelId};
 
@@ -2395,6 +3049,10 @@ mod tests {
                 cpu_usage: 0.0,
                 memory: 1024,
                 virtual_memory: 2048,
+                io_read_speed: 0.0,
+                io_write_speed: 0.0,
+                io_total_read: 0,
+                io_total_written: 0,
                 status: "Run".to_string(),
             })
             .collect();
@@ -2417,6 +3075,7 @@ mod tests {
                     &mut state,
                     true,
                     false,
+                    true,
                 );
             })
             .unwrap();
@@ -2445,6 +3104,10 @@ mod tests {
                 cpu_usage: 0.0,
                 memory: 1024,
                 virtual_memory: 2048,
+                io_read_speed: 0.0,
+                io_write_speed: 0.0,
+                io_total_read: 0,
+                io_total_written: 0,
                 status: "Run".to_string(),
             })
             .collect();
@@ -2466,6 +3129,7 @@ mod tests {
                         &mut state,
                         is_active,
                         false,
+                        true,
                     );
                 })
                 .unwrap();
@@ -2617,6 +3281,7 @@ mod tests {
         app.toggle_edit_mode();
         app.edit_select_number(PanelId::CpuCores.number());
         app.edit_toggle_visibility();
+        app.edit_toggle_borders();
         app.edit_select_number(PanelId::Processes.number());
         app.edit_move(MoveDir::Right);
 
@@ -2632,9 +3297,11 @@ mod tests {
             .collect();
 
         assert!(text.contains("EDIT LAYOUT"));
-        assert!(text.contains("Layout Edit Mode"));
+        assert!(text.contains("Edit: Panels"));
+        assert!(text.contains("Style"));
+        assert!(text.contains("Square"));
         assert!(text.contains("~/.config/rusys/layout.toml"));
-        assert!(text.contains("[3:Cores ✗]"));
+        assert!(text.contains("3 Cores ✗"));
         assert!(text.contains("EDIT: Processes"));
     }
 
@@ -2671,8 +3338,14 @@ mod tests {
             .map(|x| buf.content()[3 * 120 + x].symbol())
             .collect();
         assert!(top_row_border.contains("Processes"));
-        // Processes panel expands across full terminal width (right border at x = 119)
-        assert_eq!(buf.content()[3 * 120 + 119].symbol(), "┓");
+        // Default rounded borders render rounded top-right corner at x = 119
+        assert_eq!(buf.content()[3 * 120 + 119].symbol(), "╮");
+
+        // Disabling rounded borders switches active panel back to thick square corner
+        app.layout.rounded_borders = false;
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buf_sq = terminal.backend().buffer();
+        assert_eq!(buf_sq.content()[3 * 120 + 119].symbol(), "┓");
     }
 
     #[test]
@@ -2753,6 +3426,134 @@ mod tests {
                 .map(|x| buf.content()[y * 140 + x].symbol())
                 .collect();
             assert!(line.contains("  RX 60s"));
+        }
+    }
+
+    #[test]
+    fn horizontal_bars_render_single_percentage_and_truncate_line_safely() {
+        let mut terminal = Terminal::new(TestBackend::new(50, 6)).unwrap();
+        let items = vec![
+            super::HorizontalBarItem {
+                label: "/".to_string(),
+                value_text: "31%".to_string(),
+                ratio: 0.31,
+                color: Color::Cyan,
+                is_selected: true,
+            },
+            super::HorizontalBarItem {
+                label: "/mnt/data".to_string(),
+                value_text: "74%".to_string(),
+                ratio: 0.74,
+                color: Color::Yellow,
+                is_selected: false,
+            },
+        ];
+        terminal
+            .draw(|frame| {
+                super::render_horizontal_bars(
+                    frame,
+                    frame.area(),
+                    " Storage Usage by Volume (%) [Expanded] ",
+                    Color::Yellow,
+                    true,
+                    &items,
+                    "No storage devices detected",
+                );
+            })
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert_eq!(text.matches("31%").count(), 1);
+        assert_eq!(text.matches("74%").count(), 1);
+        assert!(text.contains("█"));
+        assert!(text.contains("░"));
+
+        let line = super::truncate_line(
+            vec![
+                Span::styled("R 12.8 MB/s", super::io_read_style(true)),
+                Span::raw("  "),
+                Span::styled("W 3.4 MB/s", super::io_write_style(true)),
+            ],
+            14,
+        );
+        let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(rendered.chars().count(), 14);
+        assert!(rendered.ends_with("..."));
+        assert_eq!(line.spans[0].style.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn storage_panel_adapts_cleanly_across_terminal_widths() {
+        let mut app = test_app();
+        app.hardware.disks = vec![
+            crate::hardware::DiskInfo {
+                name: "/dev/nvme0n1p2".to_string(),
+                mount_point: "/".to_string(),
+                file_system: "ext4".to_string(),
+                total: 500_000_000_000,
+                used: 152_500_000_000,
+                available: 347_500_000_000,
+                io_read_speed: 12_500_000.0,
+                io_write_speed: 3_200_000.0,
+                io_total_read: 50_000_000_000,
+                io_total_written: 20_000_000_000,
+            },
+            crate::hardware::DiskInfo {
+                name: "overlay".to_string(),
+                mount_point: "/usr/local/share/ca-certificates".to_string(),
+                file_system: "overlay".to_string(),
+                total: 1_000_000_000,
+                used: 250_000_000,
+                available: 750_000_000,
+                io_read_speed: 0.0,
+                io_write_speed: 0.0,
+                io_total_read: 0,
+                io_total_written: 0,
+            },
+        ];
+        app.disk_table_state.select(Some(0));
+
+        assert_eq!(super::format_bytes_short(0), "0B");
+        assert_eq!(super::format_bytes_short(2 * 1024 * 1024 * 1024), "2.0G");
+        assert_eq!(super::format_bytes_short(142 * 1024 * 1024 * 1024), "142G");
+        assert_eq!(super::shorten_mount("/", 10), "/");
+        assert_eq!(super::shorten_mount("/etc/resolv.conf", 14), "…/resolv.conf");
+
+        for (w, expected_hdr, unexpected_hdr) in [
+            (92, "Total", Some("Used/Total")),
+            (62, "Used / Total", Some("Used/Total")),
+            (40, "Used/Total", Some("FS")),
+            (24, "Use", Some("Used/Total")),
+        ] {
+            let mut term = Terminal::new(TestBackend::new(w, 8)).unwrap();
+            term.draw(|frame| {
+                super::render_disks(
+                    frame,
+                    frame.area(),
+                    &app.hardware,
+                    &mut app.disk_table_state,
+                    true,
+                    false,
+                    true,
+                );
+            })
+            .unwrap();
+            let text: String = term
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(text.contains(expected_hdr), "width {w} missing {expected_hdr}");
+            if let Some(bad) = unexpected_hdr {
+                assert!(!text.contains(bad), "width {w} unexpectedly had {bad}");
+            }
         }
     }
 }

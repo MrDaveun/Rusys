@@ -115,6 +115,7 @@ pub struct DashboardLayout {
     pub top_row: Vec<PanelId>,
     pub bottom_left: Vec<PanelId>,
     pub bottom_right: Vec<PanelId>,
+    pub rounded_borders: bool,
     hidden: [bool; 6],
 }
 
@@ -124,6 +125,7 @@ impl Default for DashboardLayout {
             top_row: vec![PanelId::System, PanelId::Hardware, PanelId::CpuCores],
             bottom_left: vec![PanelId::Processes],
             bottom_right: vec![PanelId::Disks, PanelId::Network],
+            rounded_borders: true,
             hidden: [false; 6],
         }
     }
@@ -145,6 +147,11 @@ impl DashboardLayout {
         }
         self.hidden[idx] = !self.hidden[idx];
         Ok(!self.hidden[idx])
+    }
+
+    pub fn toggle_rounded_borders(&mut self) -> bool {
+        self.rounded_borders = !self.rounded_borders;
+        self.rounded_borders
     }
 
     pub fn visible_in(&self, zone: LayoutZone) -> Vec<PanelId> {
@@ -308,11 +315,13 @@ impl DashboardLayout {
              top_row = {}\n\
              bottom_left = {}\n\
              bottom_right = {}\n\
-             hidden = {}\n",
+             hidden = {}\n\
+             rounded_borders = {}\n",
             format_list(&self.top_row),
             format_list(&self.bottom_left),
             format_list(&self.bottom_right),
             format_list(&hidden_list),
+            self.rounded_borders,
         )
     }
 
@@ -321,9 +330,10 @@ impl DashboardLayout {
             top_row: Vec::new(),
             bottom_left: Vec::new(),
             bottom_right: Vec::new(),
+            rounded_borders: true,
             hidden: [false; 6],
         };
-        let mut parsed_any_zone = false;
+        let mut parsed_any = false;
 
         for raw_line in input.lines() {
             let line = strip_comment(raw_line).trim();
@@ -334,43 +344,58 @@ impl DashboardLayout {
                 continue;
             };
             let key = key.trim();
-            let items = parse_string_array(value.trim())?;
+            let raw_val = value.trim();
 
             match key {
                 "top_row" => {
+                    let items = parse_string_array(raw_val)?;
                     layout.top_row = items
                         .iter()
                         .filter_map(|s| PanelId::from_key(s))
                         .collect();
-                    parsed_any_zone = true;
+                    parsed_any = true;
                 }
                 "bottom_left" => {
+                    let items = parse_string_array(raw_val)?;
                     layout.bottom_left = items
                         .iter()
                         .filter_map(|s| PanelId::from_key(s))
                         .collect();
-                    parsed_any_zone = true;
+                    parsed_any = true;
                 }
                 "bottom_right" => {
+                    let items = parse_string_array(raw_val)?;
                     layout.bottom_right = items
                         .iter()
                         .filter_map(|s| PanelId::from_key(s))
                         .collect();
-                    parsed_any_zone = true;
+                    parsed_any = true;
                 }
                 "hidden" => {
+                    let items = parse_string_array(raw_val)?;
                     for s in items {
                         if let Some(panel) = PanelId::from_key(&s) {
                             layout.hidden[panel.index()] = true;
                         }
                     }
+                    parsed_any = true;
+                }
+                "rounded_borders" => {
+                    match raw_val.to_ascii_lowercase().as_str() {
+                        "true" => layout.rounded_borders = true,
+                        "false" => layout.rounded_borders = false,
+                        other => {
+                            return Err(format!("Expected boolean for rounded_borders, got '{}'", other));
+                        }
+                    }
+                    parsed_any = true;
                 }
                 _ => {}
             }
         }
 
-        if !parsed_any_zone {
-            return Err("No layout zones found in config".to_string());
+        if !parsed_any {
+            return Err("No layout settings found in config".to_string());
         }
 
         layout.normalize();
@@ -615,13 +640,28 @@ mod tests {
         let mut layout = DashboardLayout::default();
         layout.toggle_visible(PanelId::Disks).unwrap();
         layout.move_panel(PanelId::Processes, MoveDir::Right).unwrap();
+        assert!(layout.rounded_borders);
+        assert!(!layout.toggle_rounded_borders());
 
         let serialized = layout.to_toml_string();
         let parsed = DashboardLayout::from_toml_str(&serialized).unwrap();
 
         assert_eq!(parsed, layout);
         assert!(!parsed.is_visible(PanelId::Disks));
+        assert!(!parsed.rounded_borders);
         assert_eq!(parsed.locate(PanelId::Processes).unwrap().0, LayoutZone::BottomRight);
+    }
+
+    #[test]
+    fn legacy_config_without_rounded_borders_defaults_to_true() {
+        let legacy = r#"
+            top_row = ["system", "hardware", "cpu_cores"]
+            bottom_left = ["processes"]
+            bottom_right = ["storage", "network"]
+            hidden = []
+        "#;
+        let parsed = DashboardLayout::from_toml_str(legacy).unwrap();
+        assert!(parsed.rounded_borders);
     }
 
     #[test]

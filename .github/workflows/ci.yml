@@ -10,6 +10,11 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -27,14 +32,10 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo dependencies
+      - name: Cache Cargo registry
         uses: Swatinem/rust-cache@v2
-
-      - name: Check compilation
-        run: cargo check --all-targets
+        with:
+          cache-targets: false
 
       - name: Run tests
         run: cargo test
-
-      - name: Build debug binary
-        run: cargo build

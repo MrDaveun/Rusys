@@ -340,6 +340,10 @@ mod tests {
                 cpu_usage,
                 memory: 1024 * 1024,
                 virtual_memory: 2 * 1024 * 1024,
+                io_read_speed: 0.0,
+                io_write_speed: 0.0,
+                io_total_read: 0,
+                io_total_written: 0,
                 status: "Run".to_string(),
             })
             .collect();

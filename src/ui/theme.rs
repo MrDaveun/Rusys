@@ -6,11 +6,36 @@ use ratatui::{
 
 pub const TRACK: Color = Color::DarkGray;
 
-pub fn panel_block(title: impl Into<String>, is_active: bool, accent: Color) -> Block<'static> {
+pub fn border_type(rounded: bool) -> BorderType {
+    if rounded {
+        BorderType::Rounded
+    } else {
+        BorderType::Plain
+    }
+}
+
+pub fn active_border_type(rounded: bool) -> BorderType {
+    if rounded {
+        BorderType::Rounded
+    } else {
+        BorderType::Thick
+    }
+}
+
+pub fn base_block(rounded: bool) -> Block<'static> {
+    Block::bordered().border_type(border_type(rounded))
+}
+
+pub fn panel_block(
+    title: impl Into<String>,
+    is_active: bool,
+    accent: Color,
+    rounded: bool,
+) -> Block<'static> {
     let title = title.into();
     if is_active {
         Block::bordered()
-            .border_type(BorderType::Thick)
+            .border_type(active_border_type(rounded))
             .border_style(Style::default().fg(accent).add_modifier(Modifier::BOLD))
             .title(Line::from(Span::styled(
                 format!(" ▶{}", title),
@@ -20,6 +45,7 @@ pub fn panel_block(title: impl Into<String>, is_active: bool, accent: Color) -> 
             )))
     } else {
         Block::bordered()
+            .border_type(border_type(rounded))
             .border_style(muted())
             .title(Line::from(title))
     }
@@ -30,6 +56,7 @@ pub fn panel_block_with_edit(
     is_active: bool,
     is_edit_selected: bool,
     accent: Color,
+    rounded: bool,
 ) -> Block<'static> {
     if is_edit_selected {
         let raw = title.into();
@@ -44,7 +71,7 @@ pub fn panel_block_with_edit(
                     .add_modifier(Modifier::REVERSED | Modifier::BOLD),
             )));
     }
-    panel_block(title, is_active, accent)
+    panel_block(title, is_active, accent, rounded)
 }
 
 pub fn selection_style(is_active: bool) -> Style {
@@ -75,7 +102,9 @@ mod tests {
         Terminal,
     };
 
-    use super::{muted, panel_block_with_edit, selection_style, selection_symbol};
+    use super::{
+        muted, panel_block, panel_block_with_edit, selection_style, selection_symbol,
+    };
 
     #[test]
     fn active_selection_is_reversed_and_inactive_is_not() {
@@ -100,7 +129,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
         terminal
             .draw(|frame| {
-                let block = panel_block_with_edit(" Hardware ", false, true, Color::Magenta);
+                let block = panel_block_with_edit(" Hardware ", false, true, Color::Magenta, true);
                 frame.render_widget(block, frame.area());
             })
             .unwrap();
@@ -112,5 +141,24 @@ mod tests {
             .map(|c| c.symbol())
             .collect();
         assert!(text.contains("EDIT: Hardware"));
+    }
+
+    #[test]
+    fn rounded_and_square_borders_use_distinct_corners() {
+        let corner_for = |rounded: bool, active: bool| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(20, 4)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let block = panel_block(" Test ", active, Color::Cyan, rounded);
+                    frame.render_widget(block, frame.area());
+                })
+                .unwrap();
+            terminal.backend().buffer().content()[0].symbol().to_string()
+        };
+
+        assert_eq!(corner_for(true, false), "╭");
+        assert_eq!(corner_for(true, true), "╭");
+        assert_eq!(corner_for(false, false), "┌");
+        assert_eq!(corner_for(false, true), "┏");
     }
 }

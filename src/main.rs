@@ -49,6 +49,9 @@ fn main() -> std::io::Result<()> {
                                 KeyCode::Char(' ') | KeyCode::Char('v') => {
                                     app.edit_toggle_visibility();
                                 }
+                                KeyCode::Char('b') => {
+                                    app.edit_toggle_borders();
+                                }
                                 KeyCode::Left | KeyCode::Char('h') => {
                                     app.edit_move(MoveDir::Left);
                                 }

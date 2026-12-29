@@ -10,6 +10,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 pub enum ProcessSort {
     Cpu,
     Memory,
+    Io,
     Pid,
 }
 
@@ -17,7 +18,8 @@ impl ProcessSort {
     pub fn next(self) -> Self {
         match self {
             Self::Cpu => Self::Memory,
-            Self::Memory => Self::Pid,
+            Self::Memory => Self::Io,
+            Self::Io => Self::Pid,
             Self::Pid => Self::Cpu,
         }
     }
@@ -26,6 +28,7 @@ impl ProcessSort {
         match self {
             Self::Cpu => "CPU%",
             Self::Memory => "MEM",
+            Self::Io => "I/O",
             Self::Pid => "PID",
         }
     }
@@ -38,6 +41,10 @@ pub struct ProcessInfo {
     pub cpu_usage: f32,
     pub memory: u64,
     pub virtual_memory: u64,
+    pub io_read_speed: f64,
+    pub io_write_speed: f64,
+    pub io_total_read: u64,
+    pub io_total_written: u64,
     pub status: String,
 }
 
@@ -47,16 +54,20 @@ pub struct ProcessListInfo {
 }
 
 #[derive(Clone, Copy)]
-struct CachedCpu {
+struct CachedProc {
     start_time: u64,
     name_hash: u64,
     cpu: f32,
+    total_read: u64,
+    total_written: u64,
+    io_read_speed: f64,
+    io_write_speed: f64,
 }
 
 pub struct ProcessCollector {
     sys: System,
     last_cpu_refresh: Instant,
-    cached_cpu: HashMap<u32, CachedCpu>,
+    cached_metrics: HashMap<u32, CachedProc>,
 }
 
 impl ProcessCollector {
@@ -64,32 +75,33 @@ impl ProcessCollector {
         let mut collector = Self {
             sys: System::new(),
             last_cpu_refresh: Instant::now(),
-            cached_cpu: HashMap::new(),
+            cached_metrics: HashMap::new(),
         };
-        collector.refresh(true);
-        fill_cpu_cache(&mut collector.cached_cpu, &collector.sys);
+        collector.refresh(true, true);
+        update_metrics_cache(&mut collector.cached_metrics, &collector.sys, 0.0);
         collector
     }
 
     pub fn reset_baseline(&mut self) {
-        self.refresh(true);
+        self.refresh(true, true);
         self.last_cpu_refresh = Instant::now();
-        fill_cpu_cache(&mut self.cached_cpu, &self.sys);
+        update_metrics_cache(&mut self.cached_metrics, &self.sys, 0.0);
     }
 
     pub fn collect_memory_only(&mut self, sort: ProcessSort) -> ProcessListInfo {
-        self.refresh(false);
+        self.refresh(false, false);
         self.build_list(sort, false)
     }
 
     pub fn collect_with_status(&mut self, sort: ProcessSort) -> (ProcessListInfo, bool) {
+        let elapsed = self.last_cpu_refresh.elapsed().as_secs_f64();
         if self.last_cpu_refresh.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
             return (self.collect_memory_only(sort), false);
         }
 
-        self.refresh(true);
+        self.refresh(true, true);
         self.last_cpu_refresh = Instant::now();
-        fill_cpu_cache(&mut self.cached_cpu, &self.sys);
+        update_metrics_cache(&mut self.cached_metrics, &self.sys, elapsed);
 
         (self.build_list(sort, true), true)
     }
@@ -99,33 +111,40 @@ impl ProcessCollector {
         self.collect_with_status(sort).0
     }
 
-    fn refresh(&mut self, with_cpu: bool) {
+    fn refresh(&mut self, with_cpu: bool, with_io: bool) {
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            refresh_kind(with_cpu),
+            refresh_kind(with_cpu, with_io),
         );
     }
 
-    fn build_list(&self, sort: ProcessSort, fresh_cpu: bool) -> ProcessListInfo {
+    fn build_list(&self, sort: ProcessSort, fresh_metrics: bool) -> ProcessListInfo {
         let procs = self.sys.processes();
         let mut processes: Vec<ProcessInfo> = Vec::with_capacity(procs.len());
 
         for (pid, proc_data) in procs {
             let raw_pid = pid.as_u32();
             let start_time = proc_data.start_time();
+            let name_h = hash_name(proc_data.name());
 
-            let cpu_usage = if fresh_cpu {
+            let cached = self
+                .cached_metrics
+                .get(&raw_pid)
+                .filter(|c| c.start_time == start_time && c.name_hash == name_h);
+
+            let cpu_usage = if fresh_metrics {
                 proc_data.cpu_usage().max(0.0)
             } else {
-                self.cached_cpu
-                    .get(&raw_pid)
-                    .filter(|cached| {
-                        cached.start_time == start_time
-                            && cached.name_hash == hash_name(proc_data.name())
-                    })
-                    .map_or(0.0, |cached| cached.cpu)
+                cached.map_or(0.0, |c| c.cpu)
             };
+
+            let (io_read_speed, io_write_speed, io_total_read, io_total_written) =
+                if let Some(c) = cached {
+                    (c.io_read_speed, c.io_write_speed, c.total_read, c.total_written)
+                } else {
+                    (0.0, 0.0, 0, 0)
+                };
 
             processes.push(ProcessInfo {
                 pid: raw_pid,
@@ -134,6 +153,10 @@ impl ProcessCollector {
                 cpu_usage,
                 memory: proc_data.memory(),
                 virtual_memory: proc_data.virtual_memory(),
+                io_read_speed,
+                io_write_speed,
+                io_total_read,
+                io_total_written,
                 status: format!("{:?}", proc_data.status()),
             });
         }
@@ -147,12 +170,22 @@ impl ProcessCollector {
     }
 }
 
-fn refresh_kind(with_cpu: bool) -> ProcessRefreshKind {
-    let kind = ProcessRefreshKind::nothing().with_memory().without_tasks();
+fn refresh_kind(with_cpu: bool, with_io: bool) -> ProcessRefreshKind {
+    let mut kind = ProcessRefreshKind::nothing().with_memory().without_tasks();
     if with_cpu {
-        kind.with_cpu()
+        kind = kind.with_cpu();
+    }
+    if with_io {
+        kind = kind.with_disk_usage();
+    }
+    kind
+}
+
+fn compute_rate(delta_bytes: u64, elapsed_secs: f64) -> f64 {
+    if elapsed_secs > 0.0 && elapsed_secs.is_finite() {
+        delta_bytes as f64 / elapsed_secs
     } else {
-        kind
+        0.0
     }
 }
 
@@ -162,18 +195,41 @@ fn hash_name(name: &OsStr) -> u64 {
     hasher.finish()
 }
 
-fn fill_cpu_cache(cache: &mut HashMap<u32, CachedCpu>, sys: &System) {
-    cache.clear();
-    cache.extend(sys.processes().iter().map(|(pid, proc_data)| {
-        (
-            pid.as_u32(),
-            CachedCpu {
-                start_time: proc_data.start_time(),
-                name_hash: hash_name(proc_data.name()),
+fn update_metrics_cache(cache: &mut HashMap<u32, CachedProc>, sys: &System, elapsed_secs: f64) {
+    let mut next = HashMap::with_capacity(sys.processes().len());
+    for (pid, proc_data) in sys.processes() {
+        let raw_pid = pid.as_u32();
+        let start_time = proc_data.start_time();
+        let name_h = hash_name(proc_data.name());
+        let usage = proc_data.disk_usage();
+        let total_read = usage.total_read_bytes;
+        let total_written = usage.total_written_bytes;
+
+        let (io_read_speed, io_write_speed) = match cache
+            .get(&raw_pid)
+            .filter(|prev| prev.start_time == start_time && prev.name_hash == name_h)
+        {
+            Some(prev) if elapsed_secs > 0.0 => (
+                compute_rate(total_read.saturating_sub(prev.total_read), elapsed_secs),
+                compute_rate(total_written.saturating_sub(prev.total_written), elapsed_secs),
+            ),
+            _ => (0.0, 0.0),
+        };
+
+        next.insert(
+            raw_pid,
+            CachedProc {
+                start_time,
+                name_hash: name_h,
                 cpu: proc_data.cpu_usage().max(0.0),
+                total_read,
+                total_written,
+                io_read_speed,
+                io_write_speed,
             },
-        )
-    }));
+        );
+    }
+    *cache = next;
 }
 
 pub fn sort_processes(processes: &mut [ProcessInfo], sort: ProcessSort) {
@@ -187,6 +243,17 @@ pub fn sort_processes(processes: &mut [ProcessInfo], sort: ProcessSort) {
         ProcessSort::Memory => processes.sort_unstable_by(|a, b| {
             b.memory
                 .cmp(&a.memory)
+                .then_with(|| b.cpu_usage.total_cmp(&a.cpu_usage))
+                .then_with(|| a.pid.cmp(&b.pid))
+        }),
+        ProcessSort::Io => processes.sort_unstable_by(|a, b| {
+            let a_speed = a.io_read_speed + a.io_write_speed;
+            let b_speed = b.io_read_speed + b.io_write_speed;
+            let a_tot = a.io_total_read.saturating_add(a.io_total_written);
+            let b_tot = b.io_total_read.saturating_add(b.io_total_written);
+            b_speed
+                .total_cmp(&a_speed)
+                .then_with(|| b_tot.cmp(&a_tot))
                 .then_with(|| b.cpu_usage.total_cmp(&a.cpu_usage))
                 .then_with(|| a.pid.cmp(&b.pid))
         }),
@@ -226,7 +293,7 @@ fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        filter_process, ProcessCollector, ProcessInfo, ProcessSort, sort_processes,
+        compute_rate, filter_process, sort_processes, ProcessCollector, ProcessInfo, ProcessSort,
     };
 
     fn make_proc(pid: u32, name: &str, cpu: f32, mem: u64) -> ProcessInfo {
@@ -237,6 +304,10 @@ mod tests {
             cpu_usage: cpu,
             memory: mem,
             virtual_memory: mem * 2,
+            io_read_speed: 0.0,
+            io_write_speed: 0.0,
+            io_total_read: 0,
+            io_total_written: 0,
             status: "Run".to_string(),
         }
     }
@@ -375,7 +446,27 @@ mod tests {
     #[test]
     fn cycles_process_sort_modes() {
         assert_eq!(ProcessSort::Cpu.next(), ProcessSort::Memory);
-        assert_eq!(ProcessSort::Memory.next(), ProcessSort::Pid);
+        assert_eq!(ProcessSort::Memory.next(), ProcessSort::Io);
+        assert_eq!(ProcessSort::Io.next(), ProcessSort::Pid);
         assert_eq!(ProcessSort::Pid.next(), ProcessSort::Cpu);
+    }
+
+    #[test]
+    fn sorts_processes_by_io_throughput_and_computes_rate() {
+        let p1 = make_proc(1, "idle", 10.0, 100);
+        let mut p2 = make_proc(2, "writer", 1.0, 100);
+        p2.io_write_speed = 5_000.0;
+        let mut p3 = make_proc(3, "reader", 1.0, 100);
+        p3.io_read_speed = 12_000.0;
+        p3.io_write_speed = 500.0;
+        let mut list = vec![p1, p2, p3];
+
+        sort_processes(&mut list, ProcessSort::Io);
+        assert_eq!(
+            list.iter().map(|p| p.pid).collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
+        assert_eq!(compute_rate(2048, 2.0), 1024.0);
+        assert_eq!(compute_rate(2048, 0.0), 0.0);
     }
 }
