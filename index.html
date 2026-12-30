@@ -1477,7 +1477,7 @@
           </div>
 
           <p class="hero-meta">
-            <span>v0.5.2</span>
+            <span>v0.6.0</span>
             <span class="sep" aria-hidden="true">·</span>
             <span data-i18n="meta.license">MIT License</span>
             <span class="sep" aria-hidden="true">·</span>
@@ -1489,14 +1489,21 @@
 
         <div class="hero-showcase">
           <div class="showcase-toolbar">
-            <span class="showcase-caption" id="shot-caption" data-i18n="shot.caption.dark">1,017 active processes · 3.33 MB RSS</span>
-            <button class="enlarge-btn" type="button" data-zoom-open="dark" data-i18n="shot.enlarge">Tap to enlarge</button>
+            <div class="segmented" role="tablist" aria-label="Screenshot selector">
+              <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-shot="dashboard" data-i18n="shot.tab.dashboard">Dashboard</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-shot="processes" data-i18n="shot.tab.processes">Processes</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-shot="filter" data-i18n="shot.tab.filter">Filter</button>
+            </div>
+            <div class="explorer-controls">
+              <span class="showcase-caption" id="shot-caption" data-i18n="shot.caption.dashboard">Rounded borders · Live I/O · Responsive Storage</span>
+              <button class="enlarge-btn" type="button" data-zoom-open="hero" data-i18n="shot.enlarge">Tap to enlarge</button>
+            </div>
           </div>
 
           <div class="terminal-window">
-            <button class="zoom-trigger" type="button" data-zoom-open="dark" aria-label="Enlarge Rusys terminal screenshot">
+            <button class="zoom-trigger" type="button" data-zoom-open="hero" aria-label="Enlarge Rusys terminal screenshot">
               <div class="terminal-screen">
-                <img id="shot-dark" src="assets/rusys-dashboard-dark.jpg" alt="Rusys running on a dark terminal monitoring 1,017 processes at 3.33 MB RSS" referrerpolicy="no-referrer">
+                <img id="shot-hero" src="assets/rusys-dashboard.png" alt="Rusys v0.6.0 main dashboard with rounded borders, live process I/O, and responsive Storage panel" referrerpolicy="no-referrer">
               </div>
             </button>
           </div>
@@ -1548,13 +1555,13 @@
                   <button class="seg-btn is-active" type="button" data-view="full" data-i18n="ui.viewFull">Full</button>
                   <button class="seg-btn" type="button" data-view="crop" data-i18n="ui.viewCrop">Crop</button>
                 </div>
-                <button class="enlarge-btn" type="button" data-zoom-open="dark" data-i18n="shot.enlargeShort">Enlarge</button>
+                <button class="enlarge-btn" type="button" data-zoom-open="dashboard" data-i18n="shot.enlargeShort">Enlarge</button>
               </div>
             </div>
             <div class="explorer-frame" id="explorer-frame" role="button" tabindex="0" aria-label="Enlarge Rusys interface screenshot">
               <div class="explorer-stage" id="explorer-stage">
-                <img src="assets/rusys-dashboard-dark.jpg" alt="Interactive map of Rusys dashboard panels" referrerpolicy="no-referrer">
-                <div class="focus-box is-visible" id="focus-box" style="left: 0.9%; top: 6.1%; width: 27.2%; height: 19.6%;" aria-hidden="true"></div>
+                <img src="assets/rusys-dashboard.png" alt="Interactive map of Rusys dashboard panels" referrerpolicy="no-referrer">
+                <div class="focus-box is-visible" id="focus-box" style="left: 1.5%; top: 9.6%; width: 26.6%; height: 29.4%;" aria-hidden="true"></div>
               </div>
             </div>
           </div>
@@ -1597,15 +1604,15 @@
                 <span class="panel-item-title">Processes</span>
                 <span class="panel-item-key" data-i18n="ui.processes.key">/ filter · s sort</span>
               </div>
-              <span class="panel-item-desc" data-i18n="ui.processes.desc">Windowed scrollable table with live filtering and sorting by CPU%, memory, or PID.</span>
+              <span class="panel-item-desc" data-i18n="ui.processes.desc">Windowed scrollable table with live filtering, responsive R/s and W/s I/O columns, and sorting by CPU%, memory, I/O, or PID.</span>
             </button>
 
             <button class="panel-item" type="button" role="tab" data-area="storage">
               <div class="panel-item-head">
                 <span class="panel-item-title">Storage</span>
-                <span class="panel-item-key" data-i18n="ui.storage.key">Volumes</span>
+                <span class="panel-item-key" data-i18n="ui.storage.key">Volumes &amp; I/O</span>
               </div>
-              <span class="panel-item-desc" data-i18n="ui.storage.desc">Mount points, filesystem type, used/total capacity, available space, and percentage.</span>
+              <span class="panel-item-desc" data-i18n="ui.storage.desc">Mount points sorted with / first across 4 responsive width tiers, compact units, colored usage bars, and live R/W disk I/O summary.</span>
             </button>
 
             <button class="panel-item" type="button" role="tab" data-area="network">
@@ -1647,7 +1654,7 @@
               <span class="bento-index" data-i18n="feat.2.idx">02. Custom layout</span>
               <h3 data-i18n-html="feat.2.title">Arrange the dashboard with <kbd>e</kbd></h3>
               <p data-i18n-html="feat.2.desc">
-                Show, hide, or swap any of the 6 panels across dashboard zones with automatic reflow. Changes auto-save locally to <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.
+                Show, hide, or swap any of the 6 panels across zones with automatic reflow, and toggle rounded or square borders with <kbd>b</kbd>. Changes auto-save locally to <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.
               </p>
             </div>
           </article>
@@ -1711,7 +1718,7 @@
             <span class="kbd-group"><kbd>/</kbd></span>
           </div>
           <div class="shortcut-row">
-            <span class="shortcut-desc" data-i18n="keys.n6">Cycle sorting (CPU%, MEM, PID)</span>
+            <span class="shortcut-desc" data-i18n="keys.n6">Cycle sorting (CPU%, MEM, I/O, PID)</span>
             <span class="kbd-group"><kbd>s</kbd></span>
           </div>
           <div class="shortcut-row">
@@ -1744,6 +1751,10 @@
           <div class="shortcut-row">
             <span class="shortcut-desc" data-i18n="keys.e4">Move using Vim-style keys</span>
             <span class="kbd-group"><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd></span>
+          </div>
+          <div class="shortcut-row">
+            <span class="shortcut-desc" data-i18n="keys.e7">Toggle rounded or square borders and save</span>
+            <span class="kbd-group"><kbd>b</kbd></span>
           </div>
           <div class="shortcut-row">
             <span class="shortcut-desc" data-i18n="keys.e5">Reset layout to default and save</span>
@@ -1877,7 +1888,7 @@ cargo build --release</code></pre>
     <div class="container footer-inner">
       <div class="footer-brand">
         <strong>Rusys</strong>
-        <span data-i18n="footer.meta">v0.5.2 · MIT License · Ratatui, Crossterm, and Sysinfo</span>
+        <span data-i18n="footer.meta">v0.6.0 · MIT License · Ratatui, Crossterm, and Sysinfo</span>
       </div>
       <nav class="footer-nav" aria-label="Footer links">
         <a href="#interface" data-i18n="nav.interface">Interface</a>
@@ -1891,14 +1902,14 @@ cargo build --release</code></pre>
 
   <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Enlarged terminal screenshot">
     <div class="lightbox-bar">
-      <span class="lightbox-title" id="lightbox-title" data-i18n="shot.caption.dark">1,017 active processes · 3.33 MB RSS</span>
+      <span class="lightbox-title" id="lightbox-title" data-i18n="shot.caption.dashboard">Rounded borders · Live I/O · Responsive Storage</span>
       <div class="lightbox-actions">
         <button class="lightbox-btn" type="button" id="lightbox-zoom" data-i18n="zoom.in">Zoom 100%</button>
         <button class="lightbox-btn" type="button" id="lightbox-close" aria-label="Close">×</button>
       </div>
     </div>
     <div class="lightbox-body" id="lightbox-body">
-      <img class="lightbox-img" id="lightbox-img" src="assets/rusys-dashboard-dark.jpg" alt="Rusys terminal screenshot enlarged" referrerpolicy="no-referrer">
+      <img class="lightbox-img" id="lightbox-img" src="assets/rusys-dashboard.png" alt="Rusys terminal screenshot enlarged" referrerpolicy="no-referrer">
     </div>
   </div>
 
@@ -1956,7 +1967,12 @@ cargo build --release</code></pre>
           "meta.license": "MIT License",
           "meta.platforms": "Linux, Windows, and macOS",
           "meta.arch": "x86_64 & ARM64",
-          "shot.caption.dark": "1,017 active processes · 3.33 MB RSS",
+          "shot.tab.dashboard": "Dashboard",
+          "shot.tab.processes": "Processes",
+          "shot.tab.filter": "Filter",
+          "shot.caption.dashboard": "Rounded borders · Live I/O · Responsive Storage",
+          "shot.caption.processes": "Expanded Processes · Horizontal bars & R/s / W/s I/O",
+          "shot.caption.filter": "Live process filter · / → rusys",
           "shot.enlarge": "Tap to enlarge",
           "shot.enlargeShort": "Enlarge",
           "zoom.in": "Zoom 100%",
@@ -1980,9 +1996,9 @@ cargo build --release</code></pre>
           "ui.hardware.desc": "CPU model, CPU, RAM, and Swap gauges, plus a 60-second CPU sparkline.",
           "ui.cores.desc": "Clock speed in MHz, usage percentage, and load bar for every logical core.",
           "ui.processes.key": "/ filter · s sort",
-          "ui.processes.desc": "Windowed scrollable table with live filtering and sorting by CPU%, memory, or PID.",
-          "ui.storage.key": "Volumes",
-          "ui.storage.desc": "Mount points, filesystem type, used/total capacity, available space, and percentage.",
+          "ui.processes.desc": "Windowed scrollable table with live filtering, responsive R/s and W/s I/O columns, and sorting by CPU%, memory, I/O, or PID.",
+          "ui.storage.key": "Volumes & I/O",
+          "ui.storage.desc": "Mount points sorted with / first across 4 responsive width tiers, compact units, colored usage bars, and live R/W disk I/O summary.",
           "ui.network.desc": "Real throughput speeds, RX/TX totals, MAC, MTU, IPv4/IPv6 addresses, packets, errors, and RX sparkline.",
           "feat.kicker": "Lean engineering",
           "feat.title": "Built to stay out of the way of what you measure",
@@ -1992,7 +2008,7 @@ cargo build --release</code></pre>
           "feat.1.desc": "Only the visible slice of the process table is rendered per frame, sparkline buffers are reused, and static host metadata is collected once at startup — keeping RSS typically between 1.5 and 4.5 MB.",
           "feat.2.idx": "02. Custom layout",
           "feat.2.title": "Arrange the dashboard with <kbd>e</kbd>",
-          "feat.2.desc": 'Show, hide, or swap any of the 6 panels across dashboard zones with automatic reflow. Changes auto-save locally to <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.',
+          "feat.2.desc": 'Show, hide, or swap any of the 6 panels across zones with automatic reflow, and toggle rounded or square borders with <kbd>b</kbd>. Changes auto-save locally to <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.',
           "feat.3.idx": "03. Local history",
           "feat.3.title": "60 samples without false spikes",
           "feat.3.desc": "Bounded 60-point ring buffers track CPU, cores, RAM, Swap, network, and top processes — with detailed charts via <kbd>Enter</kbd> and baseline resets when resuming from pause.",
@@ -2008,7 +2024,7 @@ cargo build --release</code></pre>
           "keys.n3": "Pause or resume 1-second updates",
           "keys.n4": "Trigger manual refresh",
           "keys.n5": "Filter processes in real time",
-          "keys.n6": "Cycle sorting (CPU%, MEM, PID)",
+          "keys.n6": "Cycle sorting (CPU%, MEM, I/O, PID)",
           "keys.n7": "Switch active panel",
           "keys.n8": "Enter or exit Layout Edit Mode",
           "keys.n9": "Navigate rows in the active panel",
@@ -2016,6 +2032,7 @@ cargo build --release</code></pre>
           "keys.e2": "Show or hide selected panel",
           "keys.e3": "Move or swap panel across zones",
           "keys.e4": "Move using Vim-style keys",
+          "keys.e7": "Toggle rounded or square borders and save",
           "keys.e5": "Reset layout to default and save",
           "keys.e6": "Exit Layout Edit Mode",
           "inst.kicker": "Get started in seconds",
@@ -2032,7 +2049,7 @@ cargo build --release</code></pre>
           "inst.bin.title": "Pre-built binaries",
           "inst.bin.sub": 'Download the latest release for your platform and run <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">./rusys</code> (or <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">rusys.exe</code>).',
           "inst.allLabel": "All releases:",
-          "footer.meta": "v0.5.2 · MIT License · Ratatui, Crossterm, and Sysinfo"
+          "footer.meta": "v0.6.0 · MIT License · Ratatui, Crossterm, and Sysinfo"
         },
         pt: {
           "html.lang": "pt-BR",
@@ -2050,7 +2067,12 @@ cargo build --release</code></pre>
           "meta.license": "Licença MIT",
           "meta.platforms": "Linux, Windows e macOS",
           "meta.arch": "x86_64 e ARM64",
-          "shot.caption.dark": "1.017 processos ativos · 3,33 MB RSS",
+          "shot.tab.dashboard": "Painel",
+          "shot.tab.processes": "Processos",
+          "shot.tab.filter": "Filtro",
+          "shot.caption.dashboard": "Bordas arredondadas · I/O ao vivo · Storage responsivo",
+          "shot.caption.processes": "Processos expandido · Barras horizontais e I/O R/s / W/s",
+          "shot.caption.filter": "Filtro em tempo real · / → rusys",
           "shot.enlarge": "Toque para ampliar",
           "shot.enlargeShort": "Ampliar",
           "zoom.in": "Zoom 100%",
@@ -2074,9 +2096,9 @@ cargo build --release</code></pre>
           "ui.hardware.desc": "Modelo da CPU, medidores de CPU, RAM e Swap, mais sparkline de CPU dos últimos 60 segundos.",
           "ui.cores.desc": "Frequência em MHz, uso percentual e barra de carga individual para cada núcleo lógico.",
           "ui.processes.key": "/ filtrar · s ordenar",
-          "ui.processes.desc": "Tabela rolável com janela otimizada, filtro em tempo real e ordenação por CPU%, memória ou PID.",
-          "ui.storage.key": "Volumes",
-          "ui.storage.desc": "Pontos de montagem, sistema de arquivos, espaço usado/total, disponível e percentual.",
+          "ui.processes.desc": "Tabela rolável com janela otimizada, filtro em tempo real, colunas responsivas de I/O (R/s e W/s) e ordenação por CPU%, memória, I/O ou PID.",
+          "ui.storage.key": "Volumes e I/O",
+          "ui.storage.desc": "Pontos de montagem com / no topo em 4 larguras responsivas, unidades curtas, barra colorida de uso e resumo de I/O R/W.",
           "ui.network.desc": "Velocidades reais, totais RX/TX, MAC, MTU, IPs IPv4/IPv6, pacotes, erros e sparkline RX.",
           "feat.kicker": "Engenharia enxuta",
           "feat.title": "Projetado para não atrapalhar o que você está medindo",
@@ -2086,7 +2108,7 @@ cargo build --release</code></pre>
           "feat.1.desc": "Apenas a fatia visível da tabela de processos é renderizada por quadro, os buffers de sparkline são reaproveitados e os metadados estáticos são lidos uma única vez — mantendo o RSS entre 1,5 e 4,5 MB.",
           "feat.2.idx": "02. Layout personalizável",
           "feat.2.title": "Monte a tela do seu jeito com <kbd>e</kbd>",
-          "feat.2.desc": 'Oculte, exiba ou troque qualquer um dos 6 painéis entre as zonas do painel com rearranjo automático. Suas escolhas ficam salvas localmente em <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.',
+          "feat.2.desc": 'Oculte, exiba ou troque qualquer um dos 6 painéis com rearranjo automático e alterne bordas arredondadas ou retas com <kbd>b</kbd>. Tudo fica salvo localmente em <code style="font-family: var(--font-mono); font-size: 13px; color: var(--gold);">layout.toml</code>.',
           "feat.3.idx": "03. Histórico local",
           "feat.3.title": "60 amostras sem picos falsos",
           "feat.3.desc": "Buffers circulares de 60 pontos acompanham CPU, núcleos, RAM, Swap, rede e os principais processos — com gráficos detalhados ao pressionar <kbd>Enter</kbd> e reset de linha de base ao retomar de uma pausa.",
@@ -2102,7 +2124,7 @@ cargo build --release</code></pre>
           "keys.n3": "Pausar ou retomar atualizações (1s)",
           "keys.n4": "Forçar atualização manual",
           "keys.n5": "Filtrar processos em tempo real",
-          "keys.n6": "Alternar ordenação (CPU%, MEM, PID)",
+          "keys.n6": "Alternar ordenação (CPU%, MEM, I/O, PID)",
           "keys.n7": "Trocar painel ativo",
           "keys.n8": "Entrar ou sair do modo de edição de layout",
           "keys.n9": "Navegar pelas linhas do painel ativo",
@@ -2110,6 +2132,7 @@ cargo build --release</code></pre>
           "keys.e2": "Mostrar ou ocultar painel selecionado",
           "keys.e3": "Mover ou trocar painel entre zonas",
           "keys.e4": "Mover usando teclas estilo Vim",
+          "keys.e7": "Alternar bordas arredondadas ou retas e salvar",
           "keys.e5": "Restaurar layout padrão e salvar",
           "keys.e6": "Sair do modo de edição",
           "inst.kicker": "Comece em segundos",
@@ -2126,7 +2149,7 @@ cargo build --release</code></pre>
           "inst.bin.title": "Binários pré-compilados",
           "inst.bin.sub": 'Baixe a versão mais recente para sua plataforma e execute <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">./rusys</code> (ou <code style="font-family: var(--font-mono); font-size: 13px; color: var(--text);">rusys.exe</code>).',
           "inst.allLabel": "Todas as versões:",
-          "footer.meta": "v0.5.2 · Licença MIT · Ratatui, Crossterm e Sysinfo"
+          "footer.meta": "v0.6.0 · Licença MIT · Ratatui, Crossterm e Sysinfo"
         }
       };
 
@@ -2139,13 +2162,13 @@ cargo build --release</code></pre>
       var viewButtons = document.querySelectorAll("[data-view]");
 
       var areas = {
-        header:    { left: 0.9,  top: 1.0,  width: 98.2, height: 4.1,  label: function () { return i18n[currentLang]["ui.header.title"]; } },
-        system:    { left: 0.9,  top: 6.1,  width: 27.2, height: 19.6, label: function () { return "System"; } },
-        hardware:  { left: 28.9, top: 6.1,  width: 40.3, height: 19.6, label: function () { return "Hardware"; } },
-        cores:     { left: 70.0, top: 6.1,  width: 29.1, height: 19.6, label: function () { return "CPU Cores"; } },
-        processes: { left: 0.9,  top: 26.6, width: 48.6, height: 69.0, label: function () { return "Processes"; } },
-        storage:   { left: 50.3, top: 26.6, width: 48.8, height: 32.8, label: function () { return "Storage"; } },
-        network:   { left: 50.3, top: 60.2, width: 48.8, height: 35.4, label: function () { return "Network"; } }
+        header:    { left: 1.5,  top: 2.3,  width: 97.0, height: 5.0,  label: function () { return i18n[currentLang]["ui.header.title"]; } },
+        system:    { left: 1.5,  top: 9.6,  width: 26.6, height: 29.4, label: function () { return "System"; } },
+        hardware:  { left: 28.7, top: 9.6,  width: 40.5, height: 29.4, label: function () { return "Hardware"; } },
+        cores:     { left: 69.8, top: 9.6,  width: 28.7, height: 29.4, label: function () { return "CPU Cores"; } },
+        processes: { left: 1.5,  top: 41.3, width: 48.2, height: 53.7, label: function () { return "Processes"; } },
+        storage:   { left: 50.3, top: 41.3, width: 48.2, height: 24.5, label: function () { return "Storage"; } },
+        network:   { left: 50.3, top: 68.1, width: 48.2, height: 26.9, label: function () { return "Network"; } }
       };
 
       function updateExplorerView() {
@@ -2186,6 +2209,58 @@ cargo build --release</code></pre>
         }
       }
 
+      var shots = {
+        dashboard: {
+          src: "assets/rusys-dashboard.png",
+          captionKey: "shot.caption.dashboard",
+          alt: "Rusys v0.6.0 main dashboard with rounded borders, live process I/O, and responsive Storage panel"
+        },
+        processes: {
+          src: "assets/rusys-processes-expanded.png",
+          captionKey: "shot.caption.processes",
+          alt: "Rusys expanded Processes view with horizontal CPU bars, CPU history chart, RAM and I/O sparkline, and split R/s and W/s columns"
+        },
+        filter: {
+          src: "assets/rusys-filter.png",
+          captionKey: "shot.caption.filter",
+          alt: "Rusys live case-insensitive process filtering highlighting the matching process row"
+        }
+      };
+      var currentShot = "dashboard";
+      var currentLightboxShot = "dashboard";
+      var shotHeroImg = document.getElementById("shot-hero");
+      var shotCaption = document.getElementById("shot-caption");
+      var shotButtons = document.querySelectorAll("[data-shot]");
+      var lightboxTitle = document.getElementById("lightbox-title");
+
+      function syncShotUI() {
+        var shot = shots[currentShot];
+        var dict = i18n[currentLang];
+        if (shot && shotHeroImg) {
+          shotHeroImg.src = shot.src;
+          shotHeroImg.alt = shot.alt;
+        }
+        if (shot && shotCaption && dict[shot.captionKey]) {
+          shotCaption.textContent = dict[shot.captionKey];
+        }
+        for (var s = 0; s < shotButtons.length; s++) {
+          var isAct = shotButtons[s].getAttribute("data-shot") === currentShot;
+          shotButtons[s].classList.toggle("is-active", isAct);
+          shotButtons[s].setAttribute("aria-selected", isAct ? "true" : "false");
+        }
+      }
+
+      for (var sb = 0; sb < shotButtons.length; sb++) {
+        shotButtons[sb].addEventListener("click", function () {
+          var key = this.getAttribute("data-shot");
+          if (!shots[key]) {
+            return;
+          }
+          currentShot = key;
+          syncShotUI();
+        });
+      }
+
       var lightbox = document.getElementById("lightbox");
       var lightboxBody = document.getElementById("lightbox-body");
       var lightboxZoom = document.getElementById("lightbox-zoom");
@@ -2202,10 +2277,24 @@ cargo build --release</code></pre>
         lightboxZoom.classList.toggle("is-active", isZoomed);
       }
 
-      function openLightbox() {
+      function syncLightboxContent() {
+        var shot = shots[currentLightboxShot] || shots.dashboard;
+        var dict = i18n[currentLang];
+        if (lightboxImg) {
+          lightboxImg.src = shot.src;
+          lightboxImg.alt = shot.alt;
+        }
+        if (lightboxTitle && dict[shot.captionKey]) {
+          lightboxTitle.textContent = dict[shot.captionKey];
+        }
+      }
+
+      function openLightbox(shotKey) {
         if (!lightbox) {
           return;
         }
+        currentLightboxShot = shotKey === "hero" ? currentShot : (shots[shotKey] ? shotKey : "dashboard");
+        syncLightboxContent();
         isZoomed = false;
         if (lightboxBody) {
           lightboxBody.classList.remove("is-zoomed");
@@ -2233,14 +2322,18 @@ cargo build --release</code></pre>
 
       var zoomOpeners = document.querySelectorAll("[data-zoom-open]");
       for (var z = 0; z < zoomOpeners.length; z++) {
-        zoomOpeners[z].addEventListener("click", openLightbox);
+        zoomOpeners[z].addEventListener("click", function () {
+          openLightbox(this.getAttribute("data-zoom-open"));
+        });
       }
       if (explorerFrame) {
-        explorerFrame.addEventListener("click", openLightbox);
+        explorerFrame.addEventListener("click", function () {
+          openLightbox("dashboard");
+        });
         explorerFrame.addEventListener("keydown", function (e) {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            openLightbox();
+            openLightbox("dashboard");
           }
         });
       }
@@ -2305,6 +2398,8 @@ cargo build --release</code></pre>
         }
 
         updateExplorerView();
+        syncShotUI();
+        syncLightboxContent();
         syncZoomButton();
         try {
           window.localStorage.setItem("rusys-lang", lang);
